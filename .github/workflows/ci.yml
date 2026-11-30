@@ -235,20 +235,26 @@ jobs:
             exit 1
           fi
 
-          # A saída remota é texto, inclusive se contiver comandos do GitHub Actions.
-          log_token=$(openssl rand -hex 16)
-          printf '::stop-commands::%s\n' "$log_token"
-          jq -j '
+          jq -r '
             def texto: if type == "string" then . else "" end;
-            "\n===== RESULTADO =====\n",
-            "Status: \(.Status | texto)\n",
-            "Detalhes: \(.StatusDetails | texto)\n",
-            "Response code: \(.ResponseCode | numbers // "indisponível")\n",
-            "\n===== LOG DO DEPLOY (stdout) =====\n",
-            (.StandardOutputContent | texto | if length == 0 then "(sem saída)" else . end),
-            (.StandardErrorContent | texto | select(length > 0) | "\n\n===== LOG DO DEPLOY (stderr) =====\n" + .)
+            # O runner reconhece a sintaxe antiga ##[ mesmo no meio da linha.
+            def seguro:
+              gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") | gsub("##\\["; "## [");
+            def linhas:
+              gsub("\r\n"; "\n")
+              | split("\n")
+              | if last == "" then .[:-1] else . end
+              | .[] | "| " + seguro;
+            "",
+            "===== LOG DO DEPLOY (stdout) =====",
+            (.StandardOutputContent | texto | if length == 0 then "(sem saída)" else linhas end),
+            (.StandardErrorContent | texto | select(length > 0) | "", "===== LOG DO DEPLOY (stderr) =====", linhas),
+            "",
+            "===== RESULTADO =====",
+            "Status: \(.Status | texto | seguro)",
+            "Detalhes: \(.StatusDetails | texto | seguro)",
+            "Response code: \(.ResponseCode | numbers // "indisponível")"
           ' <<< "$result"
-          printf '\n::%s::\n' "$log_token"
 
           printf '\n===== RESUMO =====\n'
           if (( get_rc != 0 )); then

@@ -92,26 +92,45 @@ run_case() {
 }
 
 run_case success 0 1 1 'Status: Success' 'Response code: 0' \
-  '[2026-11-30T21:50:18Z] Iniciando deploy...' '[2026-11-30T21:50:23Z] Preparação concluída.' \
+  '| [2026-11-30T21:50:18Z] Iniciando deploy...' '| [2026-11-30T21:50:23Z] Preparação concluída.' \
   'Deploy concluído com sucesso.'
 run_case failed 1 0 0 'Status: Failed' 'Response code: 42' \
-  '===== LOG DO DEPLOY (stderr) =====' 'Falha nas migrations.' 'Verifique o banco.' \
+  '===== LOG DO DEPLOY (stderr) =====' '| Falha nas migrations.' '| Verifique o banco.' \
   'Deploy falhou: status ou código remoto indica falha.'
-run_case waiter_failed 1 '' 0 'Status: Failed' 'Falha nas migrations.' \
-  '[2026-11-30T21:50:18Z] Iniciando deploy...' 'Deploy falhou: espera pelo SSM retornou código 255.'
+run_case workflow_commands 1 0 0
+# O runner aceita :: no início após espaços e procura ##[ em qualquer posição.
+if grep -Eq '^[[:space:]]*::|##\[' "$output"; then
+  printf 'Comando do Actions exposto na saída.\n' >&2
+  exit 1
+fi
+diff -u \
+  <(printf '%s\n' \
+    '===== LOG DO DEPLOY (stdout) =====' \
+    '| [2026-11-30T21:50:18Z] Iniciando deploy...' \
+    '| ::warning::aviso' '| ' '| ::group::grupo' '| ::endgroup::' \
+    '| log ## [warning]legado' '' \
+    '===== LOG DO DEPLOY (stderr) =====' \
+    '| ::error::falha' '| ::add-mask::valor' \
+    '| ?[2K??????::stop-commands::pausa' '| prefixo ## [add-mask]legado' '' \
+    '===== RESULTADO =====' 'Status: Failed' \
+    'Detalhes: Failed?::error::detalhe ## [error]legado' 'Response code: 42' '' \
+    '===== RESUMO =====' 'Deploy falhou: status ou código remoto indica falha.') \
+  <(sed -n '/^===== LOG DO DEPLOY (stdout) =====$/,$p' "$output")
+run_case waiter_failed 1 '' 0 'Status: Failed' '| Falha nas migrations.' \
+  '| [2026-11-30T21:50:18Z] Iniciando deploy...' 'Deploy falhou: espera pelo SSM retornou código 255.'
 run_case waiter_failed_success 1 0 0 'Status: Success' 'Response code: 0' \
   'Deploy falhou: espera pelo SSM retornou código 255.'
 run_case stderr_only 0 inválido 0 '(sem saída)' '===== LOG DO DEPLOY (stderr) =====' \
-  'Aviso do script remoto.' 'Deploy concluído com sucesso.' \
+  '| Aviso do script remoto.' 'Deploy concluído com sucesso.' \
   '::warning::CF_DEPLOY_CLEANUP inválido. Limpeza automática desabilitada.'
 run_case timed_out 1 0 0 'Status: TimedOut' 'Detalhes: Execution Timed Out' 'Response code: -1'
 run_case cancelled 1 0 0 'Status: Cancelled' 'Response code: 0'
 run_case nonzero 1 0 0 'Status: Success' 'Response code: 42'
-run_case incomplete 1 0 0 'Response code: indisponível' 'Erro recuperável.' \
+run_case incomplete 1 0 0 'Response code: indisponível' '| Erro recuperável.' \
   'Deploy falhou: resposta SSM incompleta.'
 run_case invalid 1 0 0 'Deploy falhou: resposta SSM indisponível ou inválida (consulta: 0, espera: 0).'
 run_case unavailable 1 0 0 'Deploy falhou: resposta SSM indisponível ou inválida (consulta: 254, espera: 0).'
-run_case query_failed 1 0 0 '[2026-11-30T21:50:18Z] Iniciando deploy...' \
+run_case query_failed 1 0 0 '| [2026-11-30T21:50:18Z] Iniciando deploy...' \
   'Deploy falhou: consulta ao SSM retornou código 254.'
 run_case send_failed 1 0 0 'Deploy falhou: não foi possível obter o ID do comando SSM.'
 run_case missing_id 1 0 0 'Deploy falhou: não foi possível obter o ID do comando SSM.'

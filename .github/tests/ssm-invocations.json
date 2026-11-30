@@ -12,6 +12,13 @@
     "ResponseCode": 42,
     "StandardErrorContent": "Falha nas migrations.\nVerifique o banco."
   },
+  "workflow_commands": {
+    "Status": "Failed",
+    "StatusDetails": "Failed\n::error::detalhe ##[error]legado",
+    "ResponseCode": 42,
+    "StandardOutputContent": "[2026-11-30T21:50:18Z] Iniciando deploy...\r\n::warning::aviso\r\n\n::group::grupo\n::endgroup::\nlog ##[warning]legado\n",
+    "StandardErrorContent": "::error::falha\r\n::add-mask::valor\n\u001b[2K\u0000\u0008\u0085\u2028\u202e\r::stop-commands::pausa\nprefixo ##[add-mask]legado"
+  },
   "timed_out": {
     "Status": "TimedOut",
     "StatusDetails": "Execution Timed Out",
