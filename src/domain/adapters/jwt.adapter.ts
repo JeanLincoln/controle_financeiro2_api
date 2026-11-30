@@ -1,5 +1,5 @@
 export interface JwtSignOptions {
-  expiresIn: string | number;
+  expiresIn: number;
   subject: string;
   issuer: string;
   audience: string;
