@@ -46,7 +46,7 @@ install_dependencies(){
 
   cd "$RELEASE_DIR"
 
-  NODE_ENV=production pnpm install \
+  PATH="$CF_RUNTIME_BIN:$PATH" NODE_ENV=production "$CF_RUNTIME_BIN/pnpm" install \
     --prod \
     --frozen-lockfile \
     --network-concurrency=4

@@ -34,13 +34,11 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 10.11.0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22.16.0
+          node-version-file: .nvmrc
           cache: pnpm
 
       - name: Install dependencies
@@ -64,9 +62,43 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  NativeDependencies:
+    name: Validate production dependencies on Linux ARM64
+    runs-on: ubuntu-24.04-arm
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install production dependencies
+        run: pnpm install --prod --frozen-lockfile
+
+      - name: Verify bcrypt
+        run: |
+          node -e '
+            const assert = require("node:assert/strict");
+            assert.equal(process.platform, "linux");
+            assert.equal(process.arch, "arm64");
+            const bcrypt = require("bcrypt");
+            const hash = bcrypt.hashSync("runtime-check", 4);
+            assert(bcrypt.compareSync("runtime-check", hash));
+          '
+
   PublishArtifact:
     name: Publish backend artifact to S3
-    needs: CI
+    needs: [CI, NativeDependencies]
 
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 

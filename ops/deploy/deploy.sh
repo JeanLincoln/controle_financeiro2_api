@@ -90,7 +90,7 @@ run_migrations() {
     -p "Group=controle-api" \
     -p "WorkingDirectory=$release" \
     -p "EnvironmentFile=/run/controle-financeiro-api/app.env" \
-    /usr/bin/node "$cli" \
+    "$CF_RUNTIME_BIN/node" "$cli" \
       migration:run \
       -d "$data_source" ||
     fail "Falha na execução das migrations."
