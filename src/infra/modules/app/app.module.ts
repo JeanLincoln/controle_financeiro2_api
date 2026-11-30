@@ -27,13 +27,15 @@ import { UserModule } from "../user/user.module";
       username: process.env.POSTGRES_USER,
       password: process.env.POSTGRES_PASSWORD,
       database: process.env.POSTGRES_DB,
-      ssl: {
-        ca: readFileSync(
-          "/etc/controle-financeiro-api/rds-global-bundle.pem",
-          "utf8"
-        ),
-        rejectUnauthorized: true
-      },
+      ...(process.env.ENV !== "DEV" && {
+        ssl: {
+          ca: readFileSync(
+            "/etc/controle-financeiro-api/rds-global-bundle.pem",
+            "utf8"
+          ),
+          rejectUnauthorized: true
+        }
+      }),
       synchronize: false,
       entities: [__dirname, "dist/src/domain/entities/*{.ts,.js}"]
     }),

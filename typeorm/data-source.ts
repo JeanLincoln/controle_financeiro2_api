@@ -13,14 +13,15 @@ const options: DataSourceOptions & SeederOptions = {
   username: process.env.POSTGRES_USER,
   password: process.env.POSTGRES_PASSWORD,
   database: process.env.POSTGRES_DB,
-  ssl: {
-    ca: readFileSync(
-      "/etc/controle-financeiro-api/rds-global-bundle.pem",
-      "utf8"
-    ),
-    rejectUnauthorized: true
-  },
-
+  ...(process.env.ENV !== "DEV" && {
+    ssl: {
+      ca: readFileSync(
+        "/etc/controle-financeiro-api/rds-global-bundle.pem",
+        "utf8"
+      ),
+      rejectUnauthorized: true
+    }
+  }),
   entities: [join(__dirname, "../src/domain/entities/*.entity.{ts,js}")],
   migrations: [join(__dirname, "migrations/*.{ts,js}")],
   seeds: [join(__dirname, "seed/*.seed.{ts,js}")],
