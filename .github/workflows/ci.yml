@@ -26,15 +26,16 @@ jobs:
 
       - name: Validate deploy scripts
         run: |
-          for script in ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh; do
+          for script in ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh ops/deploy/tests/*.bash; do
             bash -n "$script"
           done
           command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-          shellcheck -x ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh
+          shellcheck -x ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh ops/deploy/tests/*.bash
 
-      - name: Test deploy cleanup and rollback
+      - name: Test deploy scripts
         run: |
           sudo useradd --system --no-create-home controle-deploy
+          sudo useradd --system --no-create-home controle-api
           sudo bash ops/deploy/tests/cleanup.sh
 
       - name: Setup pnpm

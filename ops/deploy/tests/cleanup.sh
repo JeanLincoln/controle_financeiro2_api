@@ -5,6 +5,7 @@ set -Eeuo pipefail
 [[ "$EUID" == 0 && "$(uname -s)" == Linux ]] ||
   { echo "Execute com root em um ambiente Linux isolado."; exit 1; }
 id controle-deploy >/dev/null
+id controle-api >/dev/null
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 sandbox="$(mktemp -d /tmp/cf-cleanup-test.XXXXXX)"
@@ -69,12 +70,15 @@ fixture() {
   ln -s "$root/releases/$active" "$root/current"
   touch "$root"/.{deploy,publish,activate}.lock
 
-  for script in deploy cleanup-deploy activate-release; do
+  for script in deploy cleanup-deploy activate-release prepare-release publish-release; do
     sed -e "s|/opt/controle-financeiro-deploy|$root|g" \
       -e "s|/opt/controle-financeiro-api|$repo|g" \
+      -e "s|/etc/controle-financeiro-deploy/artifact-bucket|$case_dir/artifact-bucket|g" \
+      -e "s|/var/tmp/cf-artifact|$case_dir/artifacts/cf-artifact|g" \
       "$scripts/$script.sh" > "$case_dir/scripts/$script.sh"
   done
-  cp "$scripts/lib/common.sh" "$case_dir/scripts/lib/"
+  sed "s|/opt/controle-financeiro-runtime/current/bin|$case_dir/runtime/bin|g" \
+    "$scripts/lib/common.sh" > "$case_dir/scripts/lib/common.sh"
   cat > "$case_dir/gate.sh" <<'MOCK'
 wait_at_gate() {
   local name="$1" attempt
@@ -117,6 +121,10 @@ MOCK
 #!/usr/bin/env bash
 if [[ -f "$CASE_DIR/unhealthy" ]] && grep -Fxq "$(readlink "$TEST_ROOT/current")" "$CASE_DIR/unhealthy"; then
   printf 503
+elif [[ -f "$CASE_DIR/health-timeout" ]] &&
+     grep -Fxq "$(readlink "$TEST_ROOT/current")" "$CASE_DIR/health-timeout"; then
+  [[ " $* " == *" --max-time 5 "* ]] || exit 2
+  exit 28
 else
   printf 200
 fi
@@ -127,13 +135,18 @@ printf '%s\n' "$*" >> "$CASE_DIR/systemd-run"
 if [[ "$*" == *migration:run* ]]; then
   source "$CASE_DIR/gate.sh"
   wait_at_gate migration || exit 1
+  [[ ! -f "$CASE_DIR/migrations-fail" ]]
+else
+  [[ ! -f "$CASE_DIR/database-fail" ]]
 fi
-[[ ! -f "$CASE_DIR/migrations-fail" ]]
 MOCK
   cat > "$case_dir/bin/mv" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
 destination="${@: -1}"
+if [[ "$destination" == "$TEST_ROOT/current" ]]; then
+  [[ "$1" == -Tf && -L "$destination" && -L "$3" ]]
+fi
 if [[ "$destination" == */.activated ]]; then
   if [[ -f "$CASE_DIR/receipt-fail" ]]; then
     exit 1
@@ -149,13 +162,19 @@ MOCK
   printf '#!/usr/bin/env bash\nexit 0\n' > "$case_dir/bin/sleep"
   chmod 755 "$case_dir/bin/"*
   for sha in "$active" "$previous" "$newest"; do
-    (cd "$root/releases/$sha" && exec /bin/sleep 600) &
-    pids+=("$!")
-    printf '%s\n' "$!" > "$case_dir/pid.$sha"
-    until [[ "$(readlink -f "/proc/$!/cwd")" == "$root/releases/$sha" ]]; do
-      kill -0 "$!"
-      /bin/sleep 0.01
-    done
+    start_release_process "$sha"
+  done
+}
+
+start_release_process() {
+  local sha="$1" pid
+  (cd "$root/releases/$sha" && exec /bin/sleep 600) &
+  pid=$!
+  pids+=("$pid")
+  printf '%s\n' "$pid" > "$case_dir/pid.$sha"
+  until [[ "$(readlink -f "/proc/$pid/cwd")" == "$root/releases/$sha" ]]; do
+    kill -0 "$pid"
+    /bin/sleep 0.01
   done
 }
 
@@ -551,10 +570,13 @@ test_publication_tie() {
   [[ -d "$root/releases/$newest" && -d "$root/releases/$older" && ! -e "$root/releases/$oldest" ]]
 }
 
+# shellcheck source=ops/deploy/tests/release-cases.bash
+source "$scripts/tests/release-cases.bash"
+
 run_case() (
   local name="$1" case_dir="$sandbox/$1"
   local root="$case_dir/deploy" repo="$case_dir/repo"
-  local active previous newest older oldest n sha
+  local active previous newest older oldest n target
   local -a pids=()
   trap 'if (( ${#pids[@]} )); then kill "${pids[@]}" 2>/dev/null || true; fi' EXIT
   trap 'echo "Falhou: $name (linha $LINENO)" >&2; if [[ -f "$case_dir/output" ]]; then cat "$case_dir/output" >&2; fi' ERR
@@ -586,3 +608,18 @@ run_case test_cleanup_failure_after_deploy
 run_case test_cleanup_opt_in
 run_case test_legacy_first_deploy
 run_case test_publication_tie
+
+run_case test_common_validation
+run_case test_prepare_success_and_reuse
+run_case test_prepare_commit_validation
+run_case test_prepare_git_failures
+run_case test_prepare_dependency_failures
+run_case test_publish_success_and_duplicate
+run_case test_publish_staging_validation
+run_case test_publish_unsafe_entries
+run_case test_publish_artifact_and_runtime_failures
+run_case test_activation_preflight
+run_case test_activation_health_timeout
+run_case test_deploy_preparation_and_publication_failures
+run_case test_deploy_new_release
+run_case test_deploy_waits_for_cleanup
