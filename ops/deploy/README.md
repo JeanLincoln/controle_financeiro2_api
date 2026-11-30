@@ -20,7 +20,9 @@ Depois de instalar os scripts protegidos e revisar o dry-run, configure a variá
 
 Para desabilitar rapidamente, defina a variável do repositório como `0` ou remova-a. A alteração vale para novas execuções do workflow. Pause disparos e verifique execuções já enfileiradas ou comandos SSM já enviados, pois podem carregar a configuração anterior. Para um deploy autorizado disparado diretamente pelo SSM, inclua `CF_DEPLOY_CLEANUP=0` ou `CF_DEPLOY_CLEANUP=1` antes de `/usr/bin/bash` no próprio comando.
 
-Consulte os logs do workflow e a saída completa do comando SSM para confirmar a configuração aplicada. Erros da limpeza após um deploy saudável são registrados como aviso, e o deploy mantém o status de sucesso.
+Consulte os logs do workflow para confirmar a configuração aplicada. Erros da limpeza após um deploy saudável são registrados como aviso, e o deploy mantém o status de sucesso.
+
+O workflow mostra o ID do comando SSM, o status, o código de execução e a saída disponível em blocos separados de stdout e stderr. A consulta ao SSM retorna até 24.000 caracteres de stdout e 8.000 de stderr. Para uma investigação posterior, use o ID exibido no workflow. Se for necessário reter a saída além desses limites, o CloudWatch Logs é uma opção para uma mudança futura.
 
 ### Ordem dos locks
 
