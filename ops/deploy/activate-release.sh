@@ -151,7 +151,7 @@ check_database_before_activation() {
     -p "Group=controle-api" \
     -p "WorkingDirectory=$NEW_RELEASE" \
     -p "EnvironmentFile=/run/controle-financeiro-api/app.env" \
-    /usr/bin/node "$NEW_RELEASE/node_modules/typeorm/cli.js" \
+    "$CF_RUNTIME_BIN/node" "$NEW_RELEASE/node_modules/typeorm/cli.js" \
       query 'SELECT 1;' \
       -d "$NEW_RELEASE/dist/typeorm/data-source.js"
   then

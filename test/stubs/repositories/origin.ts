@@ -23,7 +23,7 @@ export class OriginRepositoryStub implements OriginRepository {
     return;
   }
 
-  async hasTransactions(id: number): Promise<boolean> {
+  async hasTransactions(): Promise<boolean> {
     return false;
   }
 

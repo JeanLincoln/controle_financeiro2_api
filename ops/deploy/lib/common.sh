@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# Sourced by the deploy scripts.
+# shellcheck disable=SC2034
+readonly CF_RUNTIME_BIN="/opt/controle-financeiro-runtime/current/bin"
+
 fail() {
   echo "ERRO: $1" >&2
   exit 1

@@ -371,7 +371,7 @@ validate_release_runtime() {
   log "Validando dependências da release como controle-api"
 
   runuser -u controle-api -- \
-    /usr/bin/node -e '
+    "$CF_RUNTIME_BIN/node" -e '
       const bcrypt = require(process.argv[1]);
 
       const password = "teste-local";
