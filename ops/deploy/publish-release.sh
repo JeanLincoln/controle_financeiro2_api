@@ -85,33 +85,6 @@ validate_directory_entry_types() {
     fail "Tipo de arquivo não permitido: $unexpected_file"
 }
 
-lock_publication() {
-  local lock_file="$DEPLOY_ROOT/.publish.lock"
-
-  command -v flock >/dev/null ||
-    fail "flock não está disponível."
-
-  is_root_controlled_directory "$DEPLOY_ROOT" ||
-    fail "Diretório de deploy possui permissões inseguras."
-
-  [[ ! -L "$lock_file" ]] ||
-    fail "Arquivo de lock não pode ser um symlink."
-
-  if [[ -e "$lock_file" ]]; then
-    is_regular_file "$lock_file" ||
-      fail "Arquivo de lock inválido."
-
-    is_owned_by_root "$lock_file" ||
-      fail "Arquivo de lock não pertence ao root."
-  fi
-
-  exec 9>"$lock_file" ||
-    fail "Não foi possível abrir o arquivo de lock."
-
-  flock -n 9 ||
-    fail "Outra publicação está em andamento."
-}
-
 cleanup_candidate() {
   if [[ -n "${CANDIDATE:-}" && -d "$CANDIDATE" ]]; then
     rm -rf -- "$CANDIDATE"
@@ -220,6 +193,7 @@ download_s3_artifacts() {
       fail "Falha no download: $file"
   done
 
+  # shellcheck disable=SC2016
   runuser -u controle-deploy -- \
     bash -c '
       cd "$1" || exit 1
@@ -412,12 +386,20 @@ main() {
   local ACTUAL_SHA
   local ARTIFACT_BUCKET
 
+  local lock_file
+
   validate_root
   trap cleanup_on_exit EXIT
   validate_sha "$DEPLOY_SHA"
 
   SOURCE="$STAGING_ROOT/$DEPLOY_SHA"
   DESTINATION="$RELEASES_ROOT/$DEPLOY_SHA"
+
+  lock_file="$(deploy_lock_path "$DEPLOY_ROOT" publish 0)" || fail "Lock inválido."
+  exec 9<>"$lock_file" ||
+    fail "Não foi possível abrir o lock de publicação."
+  flock -n 9 || fail "Outra publicação está em andamento."
+  lock_staging "$STAGING_ROOT"
 
   validate_artifact_bucket_file
   validate_staging_and_release
@@ -429,8 +411,6 @@ main() {
   validate_staging_sha
 
   validate_commit_ancestor "controle-deploy" "$SOURCE" "$DEPLOY_SHA" "origin/main"
-
-  lock_publication
 
   log "Pré-validação concluída para ${DEPLOY_SHA:0:12}"
 

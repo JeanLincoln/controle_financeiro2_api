@@ -26,11 +26,16 @@ jobs:
 
       - name: Validate deploy scripts
         run: |
-          bash -n ops/deploy/deploy.sh
-          bash -n ops/deploy/activate-release.sh
-          bash -n ops/deploy/prepare-release.sh
-          bash -n ops/deploy/publish-release.sh
-          bash -n ops/deploy/lib/common.sh
+          for script in ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh; do
+            bash -n "$script"
+          done
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck -x ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh
+
+      - name: Test deploy cleanup and rollback
+        run: |
+          sudo useradd --system --no-create-home controle-deploy
+          sudo bash ops/deploy/tests/cleanup.sh
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -176,8 +181,16 @@ jobs:
         env:
           INSTANCE_ID: ${{ secrets.AWS_INSTANCE_ID }}
           DEPLOY_SHA: ${{ github.sha }}
+          CF_DEPLOY_CLEANUP: ${{ vars.CF_DEPLOY_CLEANUP }}
         run: |
           set -euo pipefail
+
+          cleanup=0
+          case "${CF_DEPLOY_CLEANUP-}" in
+            1) cleanup=1 ;;
+            0|'') ;;
+            *) echo "::warning::CF_DEPLOY_CLEANUP inválido. Limpeza automática desabilitada." ;;
+          esac
 
           echo "Enviando deploy do commit ${DEPLOY_SHA:0:12} para a EC2..."
 
@@ -186,7 +199,7 @@ jobs:
               --instance-ids "$INSTANCE_ID" \
               --document-name "AWS-RunShellScript" \
               --comment "Deploy backend ${DEPLOY_SHA:0:12}" \
-              --parameters "commands=[\"/usr/bin/bash /usr/local/lib/controle-financeiro-deploy/deploy.sh $DEPLOY_SHA\"]" \
+              --parameters "commands=[\"CF_DEPLOY_CLEANUP=$cleanup /usr/bin/bash /usr/local/lib/controle-financeiro-deploy/deploy.sh $DEPLOY_SHA\"]" \
               --query 'Command.CommandId' \
               --output text
           )

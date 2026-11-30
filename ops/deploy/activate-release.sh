@@ -2,15 +2,18 @@
 
 set -Eeuo pipefail
 
-# shellcheck source=ops/deploy/lib/common.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  # shellcheck source=ops/deploy/lib/common.sh
+  source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
+fi
 
-validate_active_release() { 
+validate_active_release() {
   OLD_RELEASE="$(realpath -e -- "$CURRENT")" ||
     fail "Não foi possível identificar a release ativa."
 
-  [[ "$OLD_RELEASE" == "$RELEASES_ROOT/"* ]] ||
-    fail "A release ativa está fora do diretório releases."
+  local old_sha="${OLD_RELEASE##*/}"
+  [[ "$OLD_RELEASE" == "$RELEASES_ROOT/$old_sha" && "$old_sha" =~ ^[0-9a-f]{40}$ ]] ||
+    fail "Caminho da release de rollback inválido."
 }
 
 validate_new_release() {
@@ -23,7 +26,7 @@ validate_new_release() {
   is_regular_file "$NEW_RELEASE/.release-sha" ||
     fail "Identificador da release ausente ou inválido."
 
-  [[ "$(< "$NEW_RELEASE/.release-sha")" == "$DEPLOY_SHA" ]] ||
+  [[ "$(< "$NEW_RELEASE/.release-sha")" == "$ACTIVATION_SHA" ]] ||
     fail "O identificador da release não corresponde ao SHA."
 
   is_nonempty_file "$NEW_RELEASE/dist/src/infra/config/main.js" ||
@@ -33,36 +36,12 @@ validate_new_release() {
     fail "A release solicitada já está ativa."
 }
 
-lock_activation() {
-  local lock_file="$DEPLOY_ROOT/.activate.lock"
-
-  command -v flock >/dev/null ||
-    fail "flock não está disponível."
-
-  is_root_controlled_directory "$DEPLOY_ROOT" ||
-    fail "Diretório de deploy possui permissões inseguras."
-
-  if [[ -e "$lock_file" || -L "$lock_file" ]]; then
-    is_regular_file "$lock_file" ||
-      fail "Arquivo de lock inválido."
-
-    is_owned_by_root "$lock_file" ||
-      fail "Arquivo de lock não pertence ao root."
-  fi
-
-  exec 9>"$lock_file" ||
-    fail "Não foi possível abrir o arquivo de lock."
-
-  flock -n 9 ||
-    fail "Outra ativação está em andamento."
-}
-
 switch_current() {
   local target="$1"
   local temp_dir
   local temp_link
 
-  temp_dir="$(mktemp -d "$DEPLOY_ROOT/.activate.XXXXXX")" ||
+  temp_dir="$(mktemp -d "$ACTIVATION_ROOT/.activate.XXXXXX")" ||
     return 1
 
   temp_link="$temp_dir/current"
@@ -101,6 +80,9 @@ rollback_release() {
     log "ERRO: API anterior não ficou saudável."
     return 1
   }
+
+  (require_running_release "$ACTIVATION_ROOT" "$OLD_RELEASE") ||
+    return 1
 
   log "Rollback concluído com sucesso."
   return 0
@@ -182,6 +164,9 @@ handle_activation_exit() {
     exit "$exit_status"
   fi
 
+  rm -f -- "$NEW_RELEASE/.activated" ||
+    log "ERRO CRÍTICO: não foi possível remover o registro da ativação interrompida."
+
   log "Ativação interrompida. Iniciando recuperação..."
 
   if ! rollback_release; then
@@ -193,10 +178,13 @@ handle_activation_exit() {
 }
 
 activate_release() {
-  log "Iniciando ativação da release ${DEPLOY_SHA:0:12}..."
+  log "Iniciando ativação da release ${ACTIVATION_SHA:0:12}..."
 
   check_database_before_activation ||
     fail "Banco indisponível. Ativação cancelada."
+
+  rm -f -- "$NEW_RELEASE/.activated" ||
+    fail "Não foi possível invalidar o registro de ativação anterior."
 
   trap handle_activation_exit EXIT
   trap 'exit 129' HUP
@@ -212,25 +200,32 @@ activate_release() {
   check_health ||
     fail "Nova API não passou no health check."
 
+  require_running_release "$ACTIVATION_ROOT" "$NEW_RELEASE"
+
+  record_activation "$NEW_RELEASE" "${OLD_RELEASE##*/}" ||
+    fail "Não foi possível gravar o registro de ativação."
+
   trap - EXIT HUP INT TERM
 
-  log "Release ${DEPLOY_SHA:0:12} ativada com sucesso."
+  log "Release ${ACTIVATION_SHA:0:12} ativada com sucesso."
 }
 
-main() {
-  local DEPLOY_SHA="${1:-}"
-  local DEPLOY_ROOT="/opt/controle-financeiro-deploy"
-  local RELEASES_ROOT="$DEPLOY_ROOT/releases"
-  local CURRENT="$DEPLOY_ROOT/current"
+activate_with_deploy_lock() {
+  local ACTIVATION_ROOT="$1"
+  local ACTIVATION_SHA="$2"
+  local RELEASES_ROOT="$ACTIVATION_ROOT/releases"
+  local CURRENT="$ACTIVATION_ROOT/current"
   local NEW_RELEASE
   local OLD_RELEASE
 
-  validate_root
-  validate_sha "$DEPLOY_SHA"
+  local lock_file
 
-  NEW_RELEASE="$RELEASES_ROOT/$DEPLOY_SHA"
+  NEW_RELEASE="$RELEASES_ROOT/$ACTIVATION_SHA"
 
-  lock_activation
+  lock_file="$(deploy_lock_path "$ACTIVATION_ROOT" activate 0)" || fail "Lock inválido."
+  exec 9<>"$lock_file" ||
+    fail "Não foi possível abrir o lock de ativação."
+  flock -n 9 || fail "Outra ativação está em andamento."
 
   validate_symlink "$CURRENT"
   validate_active_release
@@ -243,6 +238,16 @@ main() {
   activate_release
 }
 
+activate_main() {
+  local root="/opt/controle-financeiro-deploy"
+  local sha="${1:-}"
+
+  validate_root
+  validate_sha "$sha"
+  lock_deploy "$root" 0
+  activate_with_deploy_lock "$root" "$sha"
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-  main "$@"
+  activate_main "$@"
 fi
