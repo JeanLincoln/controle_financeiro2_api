@@ -36,7 +36,12 @@ jobs:
         run: |
           sudo useradd --system --no-create-home controle-deploy
           sudo useradd --system --no-create-home controle-api
-          sudo bash ops/deploy/tests/cleanup.sh
+          sudo bash ops/deploy/tests/common.sh
+          sudo bash ops/deploy/tests/prepare-release.sh
+          sudo bash ops/deploy/tests/publish-release.sh
+          sudo bash ops/deploy/tests/activate-release.sh
+          sudo bash ops/deploy/tests/deploy.sh
+          sudo bash ops/deploy/tests/cleanup-deploy.sh
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
