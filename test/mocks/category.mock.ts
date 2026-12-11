@@ -14,11 +14,6 @@ import {
   PAGINATION_PARAMS_MOCK,
   PAGINATION_TO_REPOSITORY_PARAMS_MOCK
 } from "./pagination.mock";
-import {
-  ParamCategoryAuthenticatedRequest,
-  BodyCategoriesAuthenticatedRequest,
-  QueryCategoryAuthenticatedRequest
-} from "@use-cases/category/find-and-validate/find-and-validate.use-case";
 
 export const CREATE_OR_UPDATE_CATEGORY_MOCK: CreateOrUpdateAllCategoryProps = {
   name: "Category",
@@ -103,44 +98,3 @@ export const USER_2_PAGINATED_CATEGORIES_MOCK: PaginatedResult<Category> = {
   data: USER_2_CATEGORIES_MOCK,
   pagination: CATEGORY_PAGINATION_META_MOCK
 };
-
-export const PARAM_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  params: {
-    categoryId: "1"
-  }
-} as ParamCategoryAuthenticatedRequest;
-
-export const QUERY_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    categoriesIds: USER_1_CATEGORIES_MOCK.map((category) =>
-      category.id.toString()
-    )
-  }
-} as QueryCategoryAuthenticatedRequest;
-
-export const BODY_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    categoriesIds: USER_1_CATEGORIES_MOCK.map((category) => category.id)
-  }
-} as BodyCategoriesAuthenticatedRequest;
-
-export const NO_CONTENT_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK
-} as ParamCategoryAuthenticatedRequest;
-
-export const EMPTY_QUERY_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    categoriesIds: [] as string[]
-  }
-} as QueryCategoryAuthenticatedRequest;
-
-export const EMPTY_BODY_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    categoriesIds: [] as number[]
-  }
-} as BodyCategoriesAuthenticatedRequest;

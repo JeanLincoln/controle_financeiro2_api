@@ -1,10 +1,11 @@
+import { LoggingInterceptor } from "@infra/commons/interceptors/logging.interceptor";
+import { createHttpValidationPipe } from "./http-validation";
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "../modules/app/app.module";
 import { SwaggerConfig } from "./swagger/swagger.config";
-import { ValidationPipe } from "@nestjs/common";
-import { LoggingInterceptor } from "@infra/commons/interceptors/logging.interceptor";
 
 async function bootstrap(): Promise<void> {
+  process.env.TZ = "UTC";
   const app = await NestFactory.create(AppModule);
 
   app.enableCors({
@@ -14,14 +15,7 @@ async function bootstrap(): Promise<void> {
     allowedHeaders: "Content-Type, Accept, Authorization"
   });
   SwaggerConfig.config(app);
-  app.useGlobalPipes(
-    new ValidationPipe({
-      transform: true,
-      transformOptions: {
-        enableImplicitConversion: true
-      }
-    })
-  );
+  app.useGlobalPipes(createHttpValidationPipe());
 
   app.useGlobalInterceptors(new LoggingInterceptor());
 

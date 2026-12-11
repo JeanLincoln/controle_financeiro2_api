@@ -14,11 +14,6 @@ import {
   PAGINATION_PARAMS_MOCK,
   PAGINATION_TO_REPOSITORY_PARAMS_MOCK
 } from "./pagination.mock";
-import {
-  BodyOriginAuthenticatedRequest,
-  ParamOriginAuthenticatedRequest,
-  QueryOriginAuthenticatedRequest
-} from "@use-cases/origin/find-and-validate/find-and-validate.use-case";
 
 export const CREATE_OR_UPDATE_ORIGIN_MOCK: CreateOrUpdateAllOriginProps = {
   name: "Origin",
@@ -104,26 +99,3 @@ export const USER_2_PAGINATED_ORIGINS_MOCK: PaginatedResult<Origin> = {
   data: USER_2_ORIGINS_MOCK,
   pagination: ORIGIN_PAGINATION_META_MOCK
 };
-
-export const PARAM_ORIGIN_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  params: {
-    originId: "1"
-  }
-} as ParamOriginAuthenticatedRequest;
-
-export const QUERY_ORIGIN_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    originId: "1"
-  }
-} as QueryOriginAuthenticatedRequest;
-
-export const BODY_ORIGIN_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: { originId: 1 }
-} as BodyOriginAuthenticatedRequest;
-
-export const NO_CONTENT_ORIGIN_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK
-} as ParamOriginAuthenticatedRequest;

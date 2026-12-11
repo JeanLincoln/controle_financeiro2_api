@@ -1,8 +1,7 @@
+import { BadRequestException } from "@nestjs/common";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { CreateUserUseCase } from "./create.use-case";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
-import { ExceptionsAdapterStub } from "@test/stubs/adapters/exceptions.stub";
 import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
 import { CryptographyAdapterStub } from "@test/stubs/adapters/cryptography.stub";
 import {
@@ -16,35 +15,29 @@ import { JwtAdapterStub } from "@test/stubs/adapters/jwt.stub";
 import { generateResponseMock } from "@test/mocks/auth.mock";
 
 describe("CreateUserUseCase", () => {
-  let sut: CreateUserUseCase;
-  let userRepository: UserRepository;
-  let exceptionsAdapter: ExceptionsAdapter;
-  let cryptographyAdapter: CryptographyAdapter;
-  let jwtAdapter: JwtAdapter;
-  let loginUseCase: LoginUseCase;
-
-  beforeEach(async () => {
-    userRepository = new UserRepositoryStub();
-    exceptionsAdapter = new ExceptionsAdapterStub();
-    cryptographyAdapter = new CryptographyAdapterStub();
-    jwtAdapter = new JwtAdapterStub();
-    loginUseCase = new LoginUseCase(
+  function setupTest() {
+    const userRepository: UserRepository = new UserRepositoryStub();
+    const cryptographyAdapter: CryptographyAdapter =
+      new CryptographyAdapterStub();
+    const jwtAdapter: JwtAdapter = new JwtAdapterStub();
+    const loginUseCase: LoginUseCase = new LoginUseCase(
       jwtAdapter,
       userRepository,
-      exceptionsAdapter,
       cryptographyAdapter
     );
-    sut = new CreateUserUseCase(
+    const sut: CreateUserUseCase = new CreateUserUseCase(
       userRepository,
-      exceptionsAdapter,
       cryptographyAdapter,
       loginUseCase
     );
-  });
+
+    return { sut, userRepository, cryptographyAdapter, loginUseCase };
+  }
 
   it("should be able to create a new user", async () => {
+    const { sut, userRepository, cryptographyAdapter, loginUseCase } =
+      setupTest();
     jest.spyOn(userRepository, "create");
-    jest.spyOn(exceptionsAdapter, "badRequest");
     jest.spyOn(userRepository, "findByEmail").mockResolvedValue(null);
     jest.spyOn(loginUseCase, "execute").mockResolvedValue(BASE_USER_MOCK);
     jest.spyOn(cryptographyAdapter, "hash").mockResolvedValue("hashedPassword");
@@ -57,7 +50,6 @@ describe("CreateUserUseCase", () => {
     );
 
     testUtils.resultExpectations(result, BASE_USER_MOCK);
-    testUtils.notCalledExpectations([exceptionsAdapter.badRequest]);
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findByEmail,
@@ -90,20 +82,24 @@ describe("CreateUserUseCase", () => {
   });
 
   it("should throw an error if the user already exists", async () => {
+    const { sut, userRepository, cryptographyAdapter, loginUseCase } =
+      setupTest();
     jest.spyOn(userRepository, "findByEmail").mockResolvedValue(USER_MOCK);
-    jest.spyOn(loginUseCase, "execute").mockResolvedValue(undefined);
-    jest.spyOn(exceptionsAdapter, "badRequest");
+    jest.spyOn(loginUseCase, "execute");
     jest.spyOn(userRepository, "create");
     jest.spyOn(cryptographyAdapter, "hash");
 
     const RESPONSE_MOCK = generateResponseMock();
 
-    const result = await sut.execute(
+    const request = sut.execute(
       CREATE_OR_UPDATE_USER_PARAMS_MOCK,
       RESPONSE_MOCK
     );
 
-    testUtils.resultExpectations(result, undefined);
+    await expect(request).rejects.toBeInstanceOf(BadRequestException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "User already exists"
+    });
     testUtils.notCalledExpectations([
       userRepository.create,
       cryptographyAdapter.hash,
@@ -113,11 +109,6 @@ describe("CreateUserUseCase", () => {
       times: 1,
       mockFunction: userRepository.findByEmail,
       calledWith: { email: CREATE_OR_UPDATE_USER_PARAMS_MOCK.email }
-    });
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionsAdapter.badRequest,
-      calledWith: [{ message: "User already exists" }]
     });
   });
 });

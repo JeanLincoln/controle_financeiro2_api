@@ -1,8 +1,11 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import { JwtAdapter } from "@domain/adapters/jwt.adapter";
 import { User } from "@domain/entities/user.entity";
 import { UserRepository } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException
+} from "@nestjs/common";
 
 export interface AuthenticatedHeaders extends Headers {
   cookie?: string;
@@ -17,7 +20,6 @@ export interface AuthenticatedRequest extends Request {
 export class RouteAuthUseCase {
   constructor(
     private readonly jwtAdapter: JwtAdapter,
-    private readonly exceptionAdapter: ExceptionsAdapter,
     private readonly userRepository: UserRepository
   ) {}
 
@@ -37,23 +39,20 @@ export class RouteAuthUseCase {
     const cookieHeader = request.headers.cookie;
 
     if (!cookieHeader) {
-      this.exceptionAdapter.unauthorized({ message: "Unauthorized" });
-      return false;
+      throw new UnauthorizedException({ message: "Unauthorized" });
     }
 
     const cookies = this.parseCookies(cookieHeader);
     const token = cookies.Authorization;
 
     if (!token) {
-      this.exceptionAdapter.unauthorized({ message: "Unauthorized" });
-      return false;
+      throw new UnauthorizedException({ message: "Unauthorized" });
     }
 
     const userPayload = await this.jwtAdapter.verifyToken(token);
 
     if (!userPayload) {
-      this.exceptionAdapter.forbidden({ message: "Invalid token" });
-      return false;
+      throw new ForbiddenException({ message: "Invalid token" });
     }
 
     const user = await this.userRepository.findUserWithAllProps({
@@ -61,8 +60,7 @@ export class RouteAuthUseCase {
     });
 
     if (!user) {
-      this.exceptionAdapter.forbidden({ message: "Invalid token" });
-      return false;
+      throw new ForbiddenException({ message: "Invalid token" });
     }
 
     request.user = user;

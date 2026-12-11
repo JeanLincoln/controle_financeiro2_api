@@ -1,21 +1,23 @@
 import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import { JwtAdapter } from "@domain/adapters/jwt.adapter";
 import {
   UserRepository,
   UserWithoutPassword
 } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ForbiddenException,
+  HttpStatus,
+  Injectable
+} from "@nestjs/common";
 import { Response } from "express";
 
-const TWO_DAYS_IN_MS = 2 * 24 * 60 * 60 * 1000;
-const TOKEN_EXPIRATION = TWO_DAYS_IN_MS;
+const TOKEN_EXPIRATION_IN_SECONDS = 2 * 24 * 60 * 60;
 @Injectable()
 export class LoginUseCase {
   constructor(
     private readonly jwtAdapter: JwtAdapter,
     private readonly userRepository: UserRepository,
-    private readonly exceptionAdapter: ExceptionsAdapter,
     private readonly cryptographyAdapter: CryptographyAdapter
   ) {}
 
@@ -23,13 +25,13 @@ export class LoginUseCase {
     email: string,
     password: string,
     response: Response
-  ): Promise<UserWithoutPassword | void> {
+  ): Promise<UserWithoutPassword> {
     const user = await this.userRepository.findUserWithAllProps({
       email: email
     });
 
     if (!user) {
-      return this.exceptionAdapter.forbidden({
+      throw new ForbiddenException({
         message: "Invalid credentials"
       });
     }
@@ -40,7 +42,10 @@ export class LoginUseCase {
     );
 
     if (!isPasswordValid) {
-      return this.exceptionAdapter.wrongCredentials();
+      throw new BadRequestException({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: "Credentials are not valid"
+      });
     }
 
     const accessToken = await this.jwtAdapter.generateToken(
@@ -48,7 +53,7 @@ export class LoginUseCase {
         id: user.id.toString()
       },
       {
-        expiresIn: TOKEN_EXPIRATION,
+        expiresIn: TOKEN_EXPIRATION_IN_SECONDS,
         subject: user.id.toString(),
         issuer: "controle-financeiro",
         audience: "users"
@@ -59,7 +64,7 @@ export class LoginUseCase {
       httpOnly: true,
       secure: true,
       sameSite: "strict",
-      maxAge: TOKEN_EXPIRATION
+      maxAge: TOKEN_EXPIRATION_IN_SECONDS * 1000
     });
 
     return {

@@ -52,12 +52,13 @@ export class PaginationUseCase {
 
   private createMeta(
     paginationParams: PaginationParams,
-    total: number
+    total: number,
+    itemCount: number
   ): PaginationMeta {
     const { page, limit } = paginationParams;
     const totalPages = total > 0 ? Math.ceil(total / limit) : 1;
-    const firstPageItem = total > 0 ? (page - 1) * limit + 1 : 0;
-    const lastPageItem = total > 0 ? Math.min(page * limit, total) : 0;
+    const firstPageItem = itemCount > 0 ? (page - 1) * limit + 1 : 0;
+    const lastPageItem = itemCount > 0 ? firstPageItem + itemCount - 1 : 0;
 
     return {
       firstPage: 1,
@@ -80,7 +81,7 @@ export class PaginationUseCase {
   ): PaginatedResult<T> {
     return {
       data,
-      pagination: this.createMeta(paginationParams, total)
+      pagination: this.createMeta(paginationParams, total, data.length)
     };
   }
 }

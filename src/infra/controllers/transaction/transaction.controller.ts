@@ -1,3 +1,14 @@
+import { transactionBodyValidationPipe } from "@infra/config/http-validation";
+import { PaginationQueryDto } from "@infra/commons/dto/pagination.dto";
+import { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
+import {
+  ApiBadRequestResponse,
+  ApiCreatedResponse,
+  ApiConflictResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
+  ApiOperation
+} from "@nestjs/swagger";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
 import {
   Body,
@@ -20,30 +31,19 @@ import { FindAllTransactionUseCase } from "@use-cases/transaction/find-all/find-
 import { UpdateTransactionUseCase } from "@use-cases/transaction/update/update.use-case";
 import {
   UpdateTransactionBodyDto,
-  UpdateTransactionParamDto
+  UpdateTransactionParamDto,
+  UpdateTransactionQueryDto
 } from "./dto/update.dto";
 import { DeleteTransactionUseCase } from "@use-cases/transaction/delete/delete.use-case";
 import { DeleteTransactionParamDto } from "./dto/delete.dto";
+import { TransactionScopeQueryDto } from "./dto/transaction.dto";
 import { Transaction } from "@domain/entities/transaction.entity";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
-import { FindAllTransactionsQueryParamDto } from "./dto/find-all.dto";
 import {
-  BodyCategoriesAuthenticatedRequest,
-  QueryCategoryAuthenticatedRequest
-} from "@use-cases/category/find-and-validate/find-and-validate.use-case";
-import { CategoryValidationGuard } from "@infra/commons/guards/category/category-validation.guard";
-import { OriginValidationGuard } from "@infra/commons/guards/origin/origin-validation.guard";
-import {
-  BodyOriginAuthenticatedRequest,
-  QueryOriginAuthenticatedRequest
-} from "@use-cases/origin/find-and-validate/find-and-validate.use-case";
-import { SubCategoryValidationGuard } from "@infra/commons/guards/sub-category/sub-category-validation.guard";
-import {
-  BodySubCategoriesAuthenticatedRequest,
-  QuerySubCategoryAuthenticatedRequest
-} from "@use-cases/sub-category/find-and-validate/find-and-validate.use-case";
-import { TransactionValidationGuard } from "@infra/commons/guards/transaction/transaction-param-validation.guard";
-import { ParamTransactionAuthenticatedRequest } from "@use-cases/transaction/find-and-validate/find-and-validate.use-case";
+  FindAllTransactionsQueryParamDto,
+  FindTransactionGroupParamDto
+} from "./dto/find-all.dto";
+import { FindTransactionByIdUseCase } from "@use-cases/transaction/find-by-id/find-by-id.use-case";
 
 @ApiCookieAuth()
 @UseGuards(AuthGuard)
@@ -52,91 +52,107 @@ export class TransactionController {
   constructor(
     private readonly createTransactionUseCase: CreateTransactionUseCase,
     private readonly findAllTransactionUseCase: FindAllTransactionUseCase,
+    private readonly findTransactionByIdUseCase: FindTransactionByIdUseCase,
     private readonly updateTransactionUseCase: UpdateTransactionUseCase,
     private readonly deleteTransactionUseCase: DeleteTransactionUseCase
   ) {}
 
-  @UseGuards(
-    CategoryValidationGuard,
-    SubCategoryValidationGuard,
-    OriginValidationGuard
-  )
   @Post()
+  @ApiCreatedResponse({
+    description:
+      "Empty response for a single transaction. Installment creation returns groupId and installmentsCount."
+  })
+  @ApiBadRequestResponse({ description: "The creation data is invalid." })
+  @ApiForbiddenResponse({
+    description: "An association belongs to another user."
+  })
+  @ApiNotFoundResponse({ description: "An association was not found." })
+  @ApiConflictResponse({
+    description:
+      "The idempotency key was already used with a different request, or a recent identical creation requires confirmation."
+  })
   async create(
-    @Req()
-    req: BodyOriginAuthenticatedRequest &
-      BodySubCategoriesAuthenticatedRequest &
-      BodyCategoriesAuthenticatedRequest,
-    @Body() TransactionData: CreateTransactionDto
+    @Req() req: AuthenticatedRequest,
+    @Body(transactionBodyValidationPipe) body: CreateTransactionDto
   ) {
-    return this.createTransactionUseCase.execute(
-      req.user.id,
-      req.origin,
-      req.categories,
-      req.subCategories,
-      TransactionData
-    );
+    const { originId, categoriesIds, subCategoriesIds, ...data } = body;
+    return this.createTransactionUseCase.execute({
+      userId: req.user.id,
+      relationIds: { originId, categoriesIds, subCategoriesIds },
+      input: data
+    });
+  }
+
+  @Get("installments/:groupId")
+  @ApiOperation({
+    summary: "Lista parcelas por número, com totais original e atual do grupo."
+  })
+  findInstallmentGroup(
+    @Req() req: AuthenticatedRequest,
+    @Param() params: FindTransactionGroupParamDto,
+    @Query() query: PaginationQueryDto
+  ) {
+    return this.findAllTransactionUseCase.findInstallmentGroup({
+      userId: req.user.id,
+      groupId: params.groupId,
+      page: query.page,
+      limit: query.limit
+    });
   }
 
   @Get()
-  @UseGuards(
-    CategoryValidationGuard,
-    OriginValidationGuard,
-    SubCategoryValidationGuard
-  )
   async findAll(
-    @Req()
-    req: QueryOriginAuthenticatedRequest &
-      QueryCategoryAuthenticatedRequest &
-      QuerySubCategoryAuthenticatedRequest,
+    @Req() req: AuthenticatedRequest,
     @Query()
     queryParams: FindAllTransactionsQueryParamDto
-  ): Promise<PaginatedResult<Transaction> | void> {
-    return this.findAllTransactionUseCase.execute(req.user.id, queryParams);
+  ): Promise<PaginatedResult<Transaction>> {
+    return this.findAllTransactionUseCase.execute({
+      userId: req.user.id,
+      queryParams
+    });
   }
 
-  @UseGuards(TransactionValidationGuard)
   @Get(":transactionId")
   async findById(
-    @Req() req: ParamTransactionAuthenticatedRequest,
-    @Param() _: FindTransactionByIdParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: FindTransactionByIdParamDto
   ) {
-    return req.transaction;
+    return this.findTransactionByIdUseCase.execute({
+      userId: req.user.id,
+      transactionId: params.transactionId
+    });
   }
 
-  @UseGuards(
-    TransactionValidationGuard,
-    CategoryValidationGuard,
-    SubCategoryValidationGuard,
-    OriginValidationGuard
-  )
   @Put(":transactionId")
   async update(
-    @Req()
-    req: ParamTransactionAuthenticatedRequest &
-      BodyOriginAuthenticatedRequest &
-      BodySubCategoriesAuthenticatedRequest &
-      BodyCategoriesAuthenticatedRequest,
-    @Param() _: UpdateTransactionParamDto,
-    @Body() transactionData: UpdateTransactionBodyDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: UpdateTransactionParamDto,
+    @Body(transactionBodyValidationPipe)
+    transactionData: UpdateTransactionBodyDto,
+    @Query() options: UpdateTransactionQueryDto
   ) {
-    return this.updateTransactionUseCase.execute(
-      req.transaction,
-      req.user.id,
-      req.origin,
-      req.categories,
-      req.subCategories,
-      transactionData
-    );
+    const { originId, categoriesIds, subCategoriesIds, ...data } =
+      transactionData;
+    return this.updateTransactionUseCase.execute({
+      userId: req.user.id,
+      transactionId: params.transactionId,
+      relationIds: { originId, categoriesIds, subCategoriesIds },
+      data,
+      options
+    });
   }
 
-  @UseGuards(TransactionValidationGuard)
   @HttpCode(204)
   @Delete(":transactionId")
   async delete(
-    @Req() req: ParamTransactionAuthenticatedRequest,
-    @Param() _: DeleteTransactionParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: DeleteTransactionParamDto,
+    @Query() options: TransactionScopeQueryDto
   ) {
-    return this.deleteTransactionUseCase.execute(req.transaction);
+    return this.deleteTransactionUseCase.execute({
+      userId: req.user.id,
+      transactionId: params.transactionId,
+      scope: options.scope
+    });
   }
 }

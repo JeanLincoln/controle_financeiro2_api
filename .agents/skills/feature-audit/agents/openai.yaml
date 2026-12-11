@@ -1,0 +1,4 @@
+interface:
+  display_name: "Auditoria técnica de feature"
+  short_description: "Audite a implementação e a prontidão para produção"
+  default_prompt: "Use $feature-audit para auditar a feature e emitir um parecer com evidências."

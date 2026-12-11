@@ -1,22 +1,18 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import {
   UserRepository,
   UserWithoutPassword
 } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 
 @Injectable()
 export class FindByIdUserUseCase {
-  constructor(
-    private readonly userRepository: UserRepository,
-    private readonly exceptionsAdapter: ExceptionsAdapter
-  ) {}
+  constructor(private readonly userRepository: UserRepository) {}
 
-  async execute(id: number): Promise<UserWithoutPassword | void> {
+  async execute(id: number): Promise<UserWithoutPassword> {
     const user = await this.userRepository.findById(id);
 
     if (!user) {
-      return this.exceptionsAdapter.notFound({
+      throw new NotFoundException({
         message: "User not found"
       });
     }

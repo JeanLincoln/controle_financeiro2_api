@@ -3,7 +3,7 @@ import { NumberArrayValidations } from "@infra/commons/decorators/dto-decorators
 import { SortableOrderDto } from "@infra/commons/decorators/dto-decorators/sort-dto.decorator";
 import { PaginationQueryDto } from "@infra/commons/dto/pagination.dto";
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsOptional, IsString } from "class-validator";
+import { IsInt, IsOptional, IsString, Max } from "class-validator";
 
 export class OptionsSubCategoryQueryDto extends PaginationQueryDto {
   @SortableOrderDto(SortOrderEnum.ASC)
@@ -16,6 +16,8 @@ export class OptionsSubCategoryQueryDto extends PaginationQueryDto {
     required: false
   })
   @IsOptional()
+  @IsInt({ each: true })
+  @Max(2_147_483_647, { each: true })
   categoriesIds?: number[];
 
   @ApiPropertyOptional({

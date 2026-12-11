@@ -13,9 +13,9 @@ export class TransactionRankingUseCase {
     userId: number,
     type?: TransactionType
   ): Promise<TransactionRanking> {
-    return this.transactionRepository.getCurrentMonthTopFiveTransactions(
+    return this.transactionRepository.getCurrentMonthTopFiveTransactions({
       userId,
       type
-    );
+    });
   }
 }

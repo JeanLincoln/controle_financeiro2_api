@@ -1,3 +1,6 @@
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
+import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
+import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 import { USER_MOCK } from "@test/mocks/user.mock";
 
 import { PaginationUseCase } from "@use-cases/common/pagination/pagination.use-case";
@@ -13,21 +16,26 @@ import { SubCategoryRepository } from "@domain/repositories/sub-category.reposit
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 
 describe("OptionsSubCategoryUseCase", () => {
-  let sut: OptionsSubCategoryUseCase;
-  let subCategoryRepository: SubCategoryRepository;
-  let paginationUseCase: PaginationUseCase;
+  function setupTest() {
+    const subCategoryRepository: SubCategoryRepository =
+      new SubCategoryRepositoryStub();
+    const paginationUseCase = new PaginationUseCase();
+    const categoryRepository = new CategoryRepositoryStub();
+    jest
+      .spyOn(categoryRepository, "findByIds")
+      .mockResolvedValue(USER_1_CATEGORIES_MOCK);
 
-  beforeEach(() => {
-    subCategoryRepository = new SubCategoryRepositoryStub();
-    paginationUseCase = new PaginationUseCase();
-
-    sut = new OptionsSubCategoryUseCase(
+    const sut = new OptionsSubCategoryUseCase(
       subCategoryRepository,
-      paginationUseCase
+      paginationUseCase,
+      new FindCategoryByIdUseCase(categoryRepository)
     );
-  });
+
+    return { sut, subCategoryRepository };
+  }
 
   it("should return all user's subCategories options", async () => {
+    const { sut, subCategoryRepository } = setupTest();
     jest.spyOn(subCategoryRepository, "options").mockResolvedValue({
       data: SUB_CATEGORIES_OPTIONS_MOCK,
       total: SUB_CATEGORIES_OPTIONS_MOCK.length
@@ -50,6 +58,7 @@ describe("OptionsSubCategoryUseCase", () => {
   });
 
   it("should return an empty array if the user has no subCategories options", async () => {
+    const { sut, subCategoryRepository } = setupTest();
     jest
       .spyOn(subCategoryRepository, "options")
       .mockResolvedValue({ data: [], total: 0 });
@@ -68,5 +77,20 @@ describe("OptionsSubCategoryUseCase", () => {
         SUB_CATEGORIES_OPTIONS_TO_REPOSITORY_PARAMS_MOCK
       ]
     });
+  });
+
+  it("lists options without a category filter", async () => {
+    const { sut, subCategoryRepository } = setupTest();
+    const options = jest.spyOn(subCategoryRepository, "options");
+
+    await expect(
+      sut.execute(USER_MOCK.id, {
+        sortOrder: SUB_CATEGORIES_OPTIONS_PARAMS_MOCK.sortOrder
+      })
+    ).resolves.toEqual(PAGINATION_EMPTY_RESULT_MOCK);
+    expect(options).toHaveBeenCalledWith(
+      USER_MOCK.id,
+      expect.objectContaining({ categoriesIds: undefined })
+    );
   });
 });

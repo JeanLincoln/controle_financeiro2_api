@@ -1,12 +1,11 @@
-import * as dateFns from "date-fns";
-
 export const getLastAndCurrentDates = () => {
   const now = new Date();
-
-  const currentMonthStart = dateFns.startOfMonth(now);
-  const currentMonthEnd = dateFns.endOfMonth(now);
-  const lastMonthStart = dateFns.startOfMonth(dateFns.subMonths(now, 1));
-  const lastMonthEnd = dateFns.endOfMonth(dateFns.subMonths(now, 1));
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const currentMonthStart = new Date(Date.UTC(year, month, 1));
+  const currentMonthEnd = new Date(Date.UTC(year, month + 1, 1) - 1);
+  const lastMonthStart = new Date(Date.UTC(year, month - 1, 1));
+  const lastMonthEnd = new Date(currentMonthStart.getTime() - 1);
 
   return {
     currentMonthStart,

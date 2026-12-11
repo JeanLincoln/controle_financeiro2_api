@@ -4,15 +4,19 @@ import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.
 import { USER_MOCK } from "@test/mocks/user.mock";
 
 describe("TransactionRankingUseCase", () => {
-  let sut: TransactionRankingUseCase;
-  let transactionRepository: TransactionRepository;
+  function setupTest() {
+    const transactionRepository: TransactionRepository =
+      new TransactionRepositoryStub();
+    const sut: TransactionRankingUseCase = new TransactionRankingUseCase(
+      transactionRepository
+    );
 
-  beforeEach(() => {
-    transactionRepository = new TransactionRepositoryStub();
-    sut = new TransactionRankingUseCase(transactionRepository);
-  });
+    return { transactionRepository, sut };
+  }
 
   it("should return transaction ranking for the current month", async () => {
+    const { transactionRepository, sut } = setupTest();
+
     jest.spyOn(transactionRepository, "getCurrentMonthTopFiveTransactions");
 
     await sut.execute(USER_MOCK.id, undefined);
@@ -20,7 +24,7 @@ describe("TransactionRankingUseCase", () => {
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: transactionRepository.getCurrentMonthTopFiveTransactions,
-      calledWith: [USER_MOCK.id, undefined]
+      calledWith: [{ userId: USER_MOCK.id, type: undefined }]
     });
   });
 });

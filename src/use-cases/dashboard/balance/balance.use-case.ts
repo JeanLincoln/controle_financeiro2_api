@@ -1,7 +1,6 @@
 import {
-  TransactionRepository,
-  type CurrentMonthTransactions,
-  type LastMonthTransactions
+  MonthlyTransactionTotals,
+  TransactionRepository
 } from "@domain/repositories/transaction.repository";
 import { Injectable } from "@nestjs/common";
 
@@ -34,215 +33,72 @@ export interface CurrentBalance {
   };
 }
 
-interface HandleCurrentAndLastVariationsProps {
-  currentMonthTotalExpensesAmount: number;
-  lastMonthTotalExpensesAmount: number;
-  currentMonthTotalIncomesAmount: number;
-  lastMonthTotalIncomesAmount: number;
-}
-
-type HandleCurrentBalanceProps = CurrentMonthTransactions &
-  LastMonthTransactions;
-
 @Injectable()
 export class BalanceUseCase {
   constructor(private readonly transactionRepository: TransactionRepository) {}
 
   async execute(userId: number): Promise<CurrentBalance> {
-    const {
-      currentMonthExpenses,
-      currentMonthIncomes,
-      lastMonthExpenses,
-      lastMonthIncomes
-    } = await this.transactionRepository.getCurrentBalance(userId);
-
-    return this.#handleCurrentBalance({
-      currentMonthExpenses,
-      currentMonthIncomes,
-      lastMonthExpenses,
-      lastMonthIncomes
-    });
-  }
-
-  #handleCurrentBalance({
-    lastMonthExpenses,
-    lastMonthIncomes,
-    currentMonthExpenses,
-    currentMonthIncomes
-  }: HandleCurrentBalanceProps): CurrentBalance {
-    const {
-      lastMonthTotalTransactions,
-      lastMonthTotalBalance,
-      lastMonthTotalExpensesAmount,
-      lastMonthTotalIncomesAmount
-    } = this.#handleLastMonthTransactions({
-      lastMonthExpenses,
-      lastMonthIncomes
-    });
-
-    const {
-      currentMonthTotalTransactions,
-      currentMonthTotalBalance,
-      currentMonthTotalExpensesAmount,
-      currentMonthTotalIncomesAmount
-    } = this.#handleCurrentMonthTransactions({
-      currentMonthExpenses,
-      currentMonthIncomes
-    });
-
-    const {
-      incomesVariation,
-      expensesVariation,
-      balanceVariation,
-      incomesPercentageVariation,
-      expensesPercentageVariation,
-      balancePercentageVariation
-    } = this.#handleCurrentAndLastVariations({
-      currentMonthTotalExpensesAmount,
-      currentMonthTotalIncomesAmount,
-      lastMonthTotalExpensesAmount,
-      lastMonthTotalIncomesAmount
-    });
+    const { currentMonth, lastMonth } =
+      await this.transactionRepository.getCurrentBalance({ userId });
+    const currentBalanceInCents =
+      currentMonth.incomesInCents - currentMonth.expensesInCents;
+    const lastBalanceInCents =
+      lastMonth.incomesInCents - lastMonth.expensesInCents;
 
     return {
-      lastMonth: {
-        totalExpenses: lastMonthTotalExpensesAmount,
-        totalIncomes: lastMonthTotalIncomesAmount,
-        totalBalance: lastMonthTotalBalance,
-        totalTransactions: lastMonthTotalTransactions
-      },
-      currentMonth: {
-        totalExpenses: currentMonthTotalExpensesAmount,
-        totalIncomes: currentMonthTotalIncomesAmount,
-        totalBalance: currentMonthTotalBalance,
-        totalTransactions: currentMonthTotalTransactions
-      },
+      currentMonth: this.summarizeMonth({
+        ...currentMonth,
+        balanceInCents: currentBalanceInCents
+      }),
+      lastMonth: this.summarizeMonth({
+        ...lastMonth,
+        balanceInCents: lastBalanceInCents
+      }),
       variation: {
-        expenses: {
-          total: expensesVariation,
-          percentage: expensesPercentageVariation
-        },
-        incomes: {
-          total: incomesVariation,
-          percentage: incomesPercentageVariation
-        },
-        balance: {
-          total: balanceVariation,
-          percentage: balancePercentageVariation
-        }
+        expenses: this.compareTotals({
+          current: currentMonth.expensesInCents,
+          previous: lastMonth.expensesInCents
+        }),
+        incomes: this.compareTotals({
+          current: currentMonth.incomesInCents,
+          previous: lastMonth.incomesInCents
+        }),
+        balance: this.compareTotals({
+          current: currentBalanceInCents,
+          previous: lastBalanceInCents
+        })
       }
     };
   }
 
-  #handleLastMonthTransactions({
-    lastMonthExpenses,
-    lastMonthIncomes
-  }: LastMonthTransactions) {
-    const lastMonthTotalExpensesAmount = lastMonthExpenses[0].reduce(
-      (acc, transaction) => acc + Number(transaction.amount),
-      0
-    );
-
-    const lastMonthTotalIncomesAmount = lastMonthIncomes[0].reduce(
-      (acc, transaction) => acc + Number(transaction.amount),
-      0
-    );
-
-    const lastMonthTotalBalance =
-      lastMonthTotalIncomesAmount - lastMonthTotalExpensesAmount;
-    const lastMonthTotalTransactions =
-      lastMonthExpenses[1] + lastMonthIncomes[1];
-
+  private summarizeMonth({
+    expensesInCents,
+    incomesInCents,
+    balanceInCents,
+    transactionCount
+  }: MonthlyTransactionTotals & {
+    balanceInCents: number;
+  }): CurrentBalance["currentMonth"] {
     return {
-      lastMonthTotalExpensesAmount,
-      lastMonthTotalIncomesAmount,
-      lastMonthTotalBalance,
-      lastMonthTotalTransactions
+      totalExpenses: expensesInCents / 100,
+      totalIncomes: incomesInCents / 100,
+      totalBalance: balanceInCents / 100,
+      totalTransactions: transactionCount
     };
   }
 
-  #handleCurrentMonthTransactions({
-    currentMonthExpenses,
-    currentMonthIncomes
-  }: CurrentMonthTransactions) {
-    const currentMonthTotalExpensesAmount = currentMonthExpenses[0].reduce(
-      (acc, transaction) => acc + Number(transaction.amount),
-      0
-    );
-
-    const currentMonthTotalIncomesAmount = currentMonthIncomes[0].reduce(
-      (acc, transaction) => acc + Number(transaction.amount),
-      0
-    );
-
-    const currentMonthTotalBalance =
-      currentMonthTotalIncomesAmount - currentMonthTotalExpensesAmount;
-    const currentMonthTotalTransactions =
-      currentMonthExpenses[1] + currentMonthIncomes[1];
-
-    return {
-      currentMonthTotalExpensesAmount,
-      currentMonthTotalIncomesAmount,
-      currentMonthTotalBalance,
-      currentMonthTotalTransactions
-    };
-  }
-
-  #calculatePercentageVariation(
-    current: number,
-    previous: number
-  ): number | null {
-    const monthsHasNoTransactions = current === 0 && previous === 0;
-    const infiniteGrowth = previous === 0 && current > 0;
-    const totalDrop = previous > 0 && current === 0;
-
-    if (monthsHasNoTransactions || infiniteGrowth || totalDrop) return null;
-
-    const percentage = ((current - previous) / Math.abs(previous)) * 100;
-
-    return Number(percentage.toFixed(2));
-  }
-
-  #handleCurrentAndLastVariations({
-    currentMonthTotalExpensesAmount,
-    currentMonthTotalIncomesAmount,
-    lastMonthTotalExpensesAmount,
-    lastMonthTotalIncomesAmount
-  }: HandleCurrentAndLastVariationsProps) {
-    const expensesVariation =
-      currentMonthTotalExpensesAmount - lastMonthTotalExpensesAmount;
-    const incomesVariation =
-      currentMonthTotalIncomesAmount - lastMonthTotalIncomesAmount;
-
-    const expensesPercentageVariation = this.#calculatePercentageVariation(
-      currentMonthTotalExpensesAmount,
-      lastMonthTotalExpensesAmount
-    );
-
-    const incomesPercentageVariation = this.#calculatePercentageVariation(
-      currentMonthTotalIncomesAmount,
-      lastMonthTotalIncomesAmount
-    );
-
-    const currentBalance =
-      currentMonthTotalIncomesAmount - currentMonthTotalExpensesAmount;
-    const lastBalance =
-      lastMonthTotalIncomesAmount - lastMonthTotalExpensesAmount;
-
-    const balanceVariation = currentBalance - lastBalance;
-
-    const balancePercentageVariation = this.#calculatePercentageVariation(
-      currentBalance,
-      lastBalance
-    );
-
-    return {
-      expensesVariation,
-      incomesVariation,
-      balanceVariation,
-      expensesPercentageVariation,
-      incomesPercentageVariation,
-      balancePercentageVariation
-    };
+  private compareTotals({
+    current,
+    previous
+  }: {
+    current: number;
+    previous: number;
+  }) {
+    const difference = current - previous;
+    const percentage =
+      previous === 0 || (previous > 0 && current === 0)
+        ? null
+        : Number(((difference / Math.abs(previous)) * 100).toFixed(2));
+    return { total: difference / 100, percentage };
   }
 }

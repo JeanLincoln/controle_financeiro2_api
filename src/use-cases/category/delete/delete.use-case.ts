@@ -1,38 +1,29 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 
 @Injectable()
 export class DeleteCategoryUseCase {
   constructor(
     private readonly categoryRepository: CategoryRepository,
     private readonly userRepository: UserRepository,
-    private readonly exceptionsAdapter: ExceptionsAdapter
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase
   ) {}
 
   async execute(userId: number, id: number): Promise<void> {
     const user = await this.userRepository.findById(userId);
 
     if (!user) {
-      return this.exceptionsAdapter.notFound({
+      throw new NotFoundException({
         message: "User not found"
       });
     }
 
-    const category = await this.categoryRepository.findById(id);
-
-    if (!category) {
-      return this.exceptionsAdapter.notFound({
-        message: "Category not found"
-      });
-    }
-
-    if (category.user.id !== user.id) {
-      return this.exceptionsAdapter.forbidden({
-        message: "You are not allowed to delete this category"
-      });
-    }
+    await this.findCategoryByIdUseCase.execute({
+      userId,
+      categoryId: id
+    });
 
     await this.categoryRepository.delete(id);
   }

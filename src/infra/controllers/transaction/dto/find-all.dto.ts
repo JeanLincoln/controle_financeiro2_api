@@ -1,13 +1,24 @@
 import { PaginationQueryDto } from "@infra/commons/dto/pagination.dto";
-import { TransactionsSortableFieldsEnum } from "@domain/repositories/transaction.repository";
+import {
+  MAX_TRANSACTION_ID,
+  TransactionsSortableFieldsEnum
+} from "@domain/repositories/transaction.repository";
 import {
   SortableFieldDto,
   SortableOrderDto
 } from "@infra/commons/decorators/dto-decorators/sort-dto.decorator";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
-import { ApiPropertyOptional } from "@nestjs/swagger";
-import { IsDate, IsNumber, IsOptional, IsString, Min } from "class-validator";
-import { Transform } from "class-transformer";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import {
+  IsDate,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Min,
+  Max
+} from "class-validator";
+import { Transform, Type } from "class-transformer";
 import { NumberArrayValidations } from "@infra/commons/decorators/dto-decorators/array-validations.decorator";
 import { TransactionType } from "@domain/entities/transaction.entity";
 import { TransactionTypeValidations } from "@infra/commons/decorators/dto-decorators/transaction-type-validation.decorator";
@@ -61,7 +72,7 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
     format: "number"
   })
   @IsNumber()
-  @Min(1)
+  @Min(0.01)
   @Transform(({ value }) => (value ? Number(value) : value))
   @IsOptional()
   amount?: number;
@@ -85,8 +96,9 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
     type: Number,
     format: "number"
   })
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(MAX_TRANSACTION_ID)
   @Transform(({ value }) => (value ? Number(value) : value))
   @IsOptional()
   originId?: number;
@@ -98,6 +110,8 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
     required: false
   })
   @IsOptional()
+  @IsInt({ each: true })
+  @Max(MAX_TRANSACTION_ID, { each: true })
   categoriesIds?: number[];
 
   @NumberArrayValidations({
@@ -107,6 +121,8 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
     required: false
   })
   @IsOptional()
+  @IsInt({ each: true })
+  @Max(MAX_TRANSACTION_ID, { each: true })
   subCategoriesIds?: number[];
 
   @ApiPropertyOptional({
@@ -134,4 +150,13 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
   @IsDate()
   @IsOptional()
   updatedAt?: Date;
+}
+
+export class FindTransactionGroupParamDto {
+  @ApiProperty({ example: 1 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TRANSACTION_ID)
+  groupId: number;
 }

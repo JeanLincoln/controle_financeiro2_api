@@ -26,20 +26,17 @@ import { Origin } from "@domain/entities/origin.entity";
 import { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import { FindAllOriginDto } from "./dto/find-all.dto";
-import {
-  BodyOriginAuthenticatedRequest,
-  ParamOriginAuthenticatedRequest
-} from "@use-cases/origin/find-and-validate/find-and-validate.use-case";
-import { OriginValidationGuard } from "@infra/commons/guards/origin/origin-validation.guard";
 import { OptionsOriginDto } from "./dto/options.dto";
 import { OptionsOriginUseCase } from "@use-cases/origin/options/options.use-case";
 import { OriginOption } from "@domain/repositories/origin.repository";
+import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
 
 @ApiCookieAuth()
 @UseGuards(AuthGuard)
 @Controller("origin")
 export class OriginController {
   constructor(
+    private readonly findOriginByIdUseCase: FindOriginByIdUseCase,
     private readonly createOriginUseCase: CreateOriginUseCase,
     private readonly updateOriginUseCase: UpdateOriginUseCase,
     private readonly deleteOriginUseCase: DeleteOriginUseCase,
@@ -49,7 +46,7 @@ export class OriginController {
 
   @Post()
   async create(
-    @Req() req: BodyOriginAuthenticatedRequest,
+    @Req() req: AuthenticatedRequest,
     @Body() body: CreateOriginBodyDto
   ) {
     return this.createOriginUseCase.execute(req.user.id, body);
@@ -71,33 +68,33 @@ export class OriginController {
     return this.optionsOriginUseCase.execute(req.user.id, queryParams);
   }
 
-  @UseGuards(OriginValidationGuard)
   @ExcludeFields("user")
   @Get(":originId")
   async findById(
-    @Req() req: ParamOriginAuthenticatedRequest,
-    @Param() _: FindOriginByIdParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: FindOriginByIdParamDto
   ) {
-    return req.origin;
+    return this.findOriginByIdUseCase.execute({
+      userId: req.user.id,
+      originId: params.originId
+    });
   }
 
-  @UseGuards(OriginValidationGuard)
   @Put(":originId")
   async update(
-    @Req() req: ParamOriginAuthenticatedRequest,
-    @Param() _: UpdateOriginParamDto,
+    @Req() req: AuthenticatedRequest,
+    @Param() params: UpdateOriginParamDto,
     @Body() body: UpdateOriginBodyDto
   ) {
-    return this.updateOriginUseCase.execute(req.origin.id, req.user.id, body);
+    return this.updateOriginUseCase.execute(params.originId, req.user.id, body);
   }
 
-  @UseGuards(OriginValidationGuard)
   @HttpCode(204)
   @Delete(":originId")
   async delete(
-    @Req() req: ParamOriginAuthenticatedRequest,
-    @Param() _: DeleteOriginParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: DeleteOriginParamDto
   ) {
-    return this.deleteOriginUseCase.execute(req.origin.id);
+    return this.deleteOriginUseCase.execute(req.user.id, params.originId);
   }
 }

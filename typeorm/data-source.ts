@@ -13,6 +13,7 @@ const options: DataSourceOptions & SeederOptions = {
   username: process.env.POSTGRES_USER,
   password: process.env.POSTGRES_PASSWORD,
   database: process.env.POSTGRES_DB,
+  extra: { options: "-c timezone=UTC" },
   ...(process.env.ENV !== "DEV" && {
     ssl: {
       ca: readFileSync(
