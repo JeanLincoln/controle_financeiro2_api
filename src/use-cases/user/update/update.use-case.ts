@@ -1,18 +1,16 @@
 import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import {
   BaseCreateOrUpdateUserProps,
   UserRepository,
   UserWithoutRelations
 } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 
 @Injectable()
 export class UpdateUserUseCase {
   constructor(
     private readonly userRepository: UserRepository,
-    private readonly cryptographyAdapter: CryptographyAdapter,
-    private readonly exceptionsAdapter: ExceptionsAdapter
+    private readonly cryptographyAdapter: CryptographyAdapter
   ) {}
 
   async execute(
@@ -29,10 +27,9 @@ export class UpdateUserUseCase {
       emailAlreadyExists && !emailMaintained;
 
     if (emailAlreadyExistsAndItsNotTheSame) {
-      this.exceptionsAdapter.badRequest({
+      throw new BadRequestException({
         message: "Email already in use"
       });
-      return;
     }
 
     const itsTheSamePassword = await this.cryptographyAdapter.compare(

@@ -2,12 +2,29 @@ import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination
 import { Transaction } from "@domain/entities/transaction.entity";
 import {
   TransactionRepository,
-  type CurrentMonthTransactions,
-  type LastMonthTransactions
+  InstallmentCreateResult,
+  InstallmentGroupResult,
+  type BalanceTransactionTotals
 } from "@domain/repositories/transaction.repository";
 
 export class TransactionRepositoryStub implements TransactionRepository {
   create(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  createInstallments(): Promise<InstallmentCreateResult> {
+    return Promise.resolve({ groupId: 1, installmentsCount: 2 });
+  }
+
+  findInstallmentGroup(): Promise<InstallmentGroupResult | null> {
+    return Promise.resolve(null);
+  }
+
+  updateInstallments(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  deleteInstallments(): Promise<void> {
     return Promise.resolve();
   }
 
@@ -27,19 +44,13 @@ export class TransactionRepositoryStub implements TransactionRepository {
     return Promise.resolve(null);
   }
 
-  findByIds(): Promise<Transaction[]> {
-    return Promise.resolve([]);
-  }
-
-  getCurrentBalance(): Promise<
-    CurrentMonthTransactions & LastMonthTransactions
-  > {
-    return Promise.resolve({
-      currentMonthExpenses: [[], 0],
-      currentMonthIncomes: [[], 0],
-      lastMonthExpenses: [[], 0],
-      lastMonthIncomes: [[], 0]
-    });
+  getCurrentBalance(): Promise<BalanceTransactionTotals> {
+    const emptyMonth = {
+      expensesInCents: 0,
+      incomesInCents: 0,
+      transactionCount: 0
+    };
+    return Promise.resolve({ currentMonth: emptyMonth, lastMonth: emptyMonth });
   }
 
   getCurrentMonthTopFiveTransactions() {

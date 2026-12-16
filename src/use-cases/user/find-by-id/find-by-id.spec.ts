@@ -1,29 +1,23 @@
+import { NotFoundException } from "@nestjs/common";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
 import { FindByIdUserUseCase } from "./find-by-id.use-case";
-import { ExceptionsAdapterStub } from "@test/stubs/adapters/exceptions.stub";
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { USER_MOCK } from "@test/mocks/user.mock";
 describe("FindByIdUserUseCase", () => {
-  let sut: FindByIdUserUseCase;
-  let userRepository: UserRepository;
-  let exceptionsAdapter: ExceptionsAdapter;
+  function setupTest() {
+    const userRepository: UserRepository = new UserRepositoryStub();
+    const sut: FindByIdUserUseCase = new FindByIdUserUseCase(userRepository);
 
-  beforeEach(async () => {
-    userRepository = new UserRepositoryStub();
-    exceptionsAdapter = new ExceptionsAdapterStub();
-    sut = new FindByIdUserUseCase(userRepository, exceptionsAdapter);
-
-    jest.spyOn(exceptionsAdapter, "notFound");
-  });
+    return { sut, userRepository };
+  }
 
   it("should be able to find a user by id", async () => {
+    const { sut, userRepository } = setupTest();
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
 
     const user = await sut.execute(USER_MOCK.id);
 
     testUtils.resultExpectations(user, USER_MOCK);
-    testUtils.notCalledExpectations([exceptionsAdapter.notFound]);
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findById,
@@ -32,20 +26,19 @@ describe("FindByIdUserUseCase", () => {
   });
 
   it("should throw an error if the user is not found", async () => {
+    const { sut, userRepository } = setupTest();
     jest.spyOn(userRepository, "findById").mockResolvedValue(null);
 
-    const user = await sut.execute(1);
+    const request = sut.execute(1);
 
-    testUtils.resultExpectations(user, undefined);
+    await expect(request).rejects.toBeInstanceOf(NotFoundException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "User not found"
+    });
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findById,
       calledWith: { id: 1 }
-    });
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionsAdapter.notFound,
-      calledWith: [{ message: "User not found" }]
     });
   });
 });

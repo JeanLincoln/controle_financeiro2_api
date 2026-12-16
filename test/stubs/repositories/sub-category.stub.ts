@@ -22,7 +22,7 @@ export class SubCategoryRepositoryStub implements SubCategoryRepository {
     return Promise.resolve(null);
   }
 
-  async findByIds() {
+  async findByIds(): Promise<SubCategory[]> {
     return Promise.resolve([]);
   }
 
@@ -31,7 +31,7 @@ export class SubCategoryRepositoryStub implements SubCategoryRepository {
   }
 
   async delete() {
-    return Promise.resolve();
+    return true;
   }
 
   async getCurrentMonthTopFiveSubCategories() {

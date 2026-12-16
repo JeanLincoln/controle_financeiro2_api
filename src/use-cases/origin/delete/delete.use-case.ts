@@ -1,20 +1,25 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
 import { OriginRepository } from "@domain/repositories/origin.repository";
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 
 @Injectable()
 export class DeleteOriginUseCase {
   constructor(
     private readonly originRepository: OriginRepository,
-    private readonly exceptionsAdapter: ExceptionsAdapter
+    private readonly findOriginByIdUseCase: FindOriginByIdUseCase
   ) {}
 
-  async execute(originId: number): Promise<void> {
+  async execute(userId: number, originId: number): Promise<void> {
+    await this.findOriginByIdUseCase.execute({
+      userId,
+      originId
+    });
+
     const hasTransactions =
       await this.originRepository.hasTransactions(originId);
 
     if (hasTransactions) {
-      return this.exceptionsAdapter.badRequest({
+      throw new BadRequestException({
         message:
           "This origin cannot be deleted because it is used by transactions"
       });

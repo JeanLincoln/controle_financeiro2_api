@@ -8,7 +8,6 @@ import { CategoryModule } from "../category/category.module";
 import { CryptographyModule } from "../cryptography/cryptography.module";
 import { DashboardModule } from "../dashboard/dashboard.module";
 import { DatabaseModule } from "../database/database.module";
-import { ExceptionsModule } from "../exceptions/exceptions.module";
 import { HealthModule } from "../health/health.module";
 import { OriginModule } from "../origin/origin.module";
 import { SubCategoryModule } from "../sub-category/sub-category.module";
@@ -27,6 +26,7 @@ import { UserModule } from "../user/user.module";
       username: process.env.POSTGRES_USER,
       password: process.env.POSTGRES_PASSWORD,
       database: process.env.POSTGRES_DB,
+      extra: { options: "-c timezone=UTC" },
       ...(process.env.ENV !== "DEV" && {
         ssl: {
           ca: readFileSync(
@@ -37,11 +37,10 @@ import { UserModule } from "../user/user.module";
         }
       }),
       synchronize: false,
-      entities: [__dirname, "dist/src/domain/entities/*{.ts,.js}"]
+      autoLoadEntities: true
     }),
     DatabaseModule,
     CryptographyModule,
-    ExceptionsModule,
     HealthModule,
     JwtModule,
     AuthModule,

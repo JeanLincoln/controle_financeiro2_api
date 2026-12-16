@@ -22,20 +22,20 @@ import { UpdateCategoryUseCase } from "@use-cases/category/update/update.use-cas
 import { DeleteCategoryUseCase } from "@use-cases/category/delete/delete.use-case";
 import { DeleteCategoryParamDto } from "./dto/delete.dto";
 import { FindCategoryByIdParamDto } from "./dto/find-by-id.dto";
-import { CategoryValidationGuard } from "@infra/commons/guards/category/category-validation.guard";
 import { Category } from "@domain/entities/category.entity";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import { FindAllCategoriesQueryParamDto } from "./dto/find-all.dto";
-import { ParamCategoryAuthenticatedRequest } from "@use-cases/category/find-and-validate/find-and-validate.use-case";
 import { OptionsCategoryDto } from "./dto/options.dto";
 import { CategoryOption } from "@domain/repositories/category.repository";
 import { OptionsCategoryUseCase } from "@use-cases/category/options/options.use-case";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 
 @ApiCookieAuth()
 @UseGuards(AuthGuard)
 @Controller("categories")
 export class CategoryController {
   constructor(
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase,
     private readonly createCategoryUseCase: CreateCategoryUseCase,
     private readonly findAllCategoryUseCase: FindAllCategoryUseCase,
     private readonly updateCategoryUseCase: UpdateCategoryUseCase,
@@ -67,36 +67,36 @@ export class CategoryController {
     return this.optionsCategoryUseCase.execute(req.user.id, queryParams);
   }
 
-  @UseGuards(CategoryValidationGuard)
   @Get(":categoryId")
   async findById(
-    @Req() req: ParamCategoryAuthenticatedRequest,
-    @Param() _: FindCategoryByIdParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: FindCategoryByIdParamDto
   ) {
-    return req.category;
+    return this.findCategoryByIdUseCase.execute({
+      userId: req.user.id,
+      categoryId: params.categoryId
+    });
   }
 
-  @UseGuards(CategoryValidationGuard)
   @Put(":categoryId")
   async update(
-    @Req() req: ParamCategoryAuthenticatedRequest,
-    @Param() _: UpdateCategoryParamDto,
+    @Req() req: AuthenticatedRequest,
+    @Param() params: UpdateCategoryParamDto,
     @Body() body: UpdateCategoryDto
   ) {
     return this.updateCategoryUseCase.execute(
       req.user.id,
-      req.category.id,
+      params.categoryId,
       body
     );
   }
 
-  @UseGuards(CategoryValidationGuard)
   @HttpCode(204)
   @Delete(":categoryId")
   async delete(
-    @Req() req: ParamCategoryAuthenticatedRequest,
-    @Param() _: DeleteCategoryParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: DeleteCategoryParamDto
   ) {
-    return this.deleteCategoryUseCase.execute(req.user.id, req.category.id);
+    return this.deleteCategoryUseCase.execute(req.user.id, params.categoryId);
   }
 }

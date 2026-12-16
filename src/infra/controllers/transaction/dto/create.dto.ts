@@ -1,88 +1,70 @@
-import { ApiProperty } from "@nestjs/swagger";
-import { Transform } from "class-transformer";
 import {
-  IsDate,
-  IsNotEmpty,
-  IsNumber,
-  IsOptional,
-  IsString,
-  Min
+  calendarDate,
+  MAX_INSTALLMENTS
+} from "@utils/transaction/installment-schedule";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Transform, Type } from "class-transformer";
+import {
+  IsBoolean,
+  IsDefined,
+  IsInt,
+  IsObject,
+  IsUUID,
+  Max,
+  Min,
+  ValidateIf,
+  ValidateNested
 } from "class-validator";
-import { NumberArrayValidations } from "@infra/commons/decorators/dto-decorators/array-validations.decorator";
-import { TransactionType } from "@domain/entities/transaction.entity";
-import { TransactionTypeValidations } from "@infra/commons/decorators/dto-decorators/transaction-type-validation.decorator";
+import { TransactionFieldsDto } from "./transaction.dto";
 
-export class CreateTransactionDto {
-  @ApiProperty({
-    example: "Salary",
-    description: "The name of the transaction"
-  })
-  @IsString()
-  @IsNotEmpty()
-  name: string;
+class TransactionInstallmentsDto {
+  @ApiProperty({ example: 3, minimum: 2, maximum: MAX_INSTALLMENTS })
+  @IsInt()
+  @Min(2)
+  @Max(MAX_INSTALLMENTS)
+  count: number;
+}
 
-  @ApiProperty({
-    example: "Monthly salary payment",
-    description: "A brief description of the transaction",
-    required: false
-  })
-  @IsString()
-  @IsOptional()
-  description: string;
+export class CreateTransactionDto extends TransactionFieldsDto {
+  @Transform(({ obj, value }) => {
+    if (obj.installments === undefined || obj.transactionDate instanceof Date) {
+      return value;
+    }
 
-  @TransactionTypeValidations({
-    description: "Type of transaction to filter the ranking.",
-    required: true
+    try {
+      return calendarDate({ value: obj.transactionDate });
+    } catch {
+      return new Date(NaN);
+    }
   })
-  @IsNotEmpty()
-  type: TransactionType;
+  declare transactionDate: Date;
 
   @ApiProperty({
-    description: "total amount of this transaction.",
-    example: "100.20",
-    required: false,
-    type: Number,
-    format: "number"
+    format: "uuid",
+    description: "Reuse the same key for retries of the same creation request."
   })
-  @IsNumber()
-  @Min(1)
-  @Transform(({ value }) => (value ? Number(value) : value))
-  amount: number;
+  @IsUUID()
+  idempotencyKey: string;
 
-  @ApiProperty({
-    description: "Date this Transaction occurred. Format: YYYY-MM-DD",
-    example: "2025-01-01",
-    required: false,
-    type: String,
-    format: "date"
+  @ApiPropertyOptional({
+    description: "Confirms creation after a recent duplicate warning."
   })
-  @Transform(({ value }) => {
-    if (!(value instanceof Date)) return new Date(value);
-    return value;
-  })
-  @IsDate()
-  transactionDate: Date;
+  @Transform(({ obj }) => obj.confirmDuplicate)
+  @ValidateIf(
+    (input: CreateTransactionDto) => input.confirmDuplicate !== undefined
+  )
+  @IsBoolean()
+  confirmDuplicate?: boolean;
 
-  @ApiProperty({
-    example: "1",
-    description: "The ID of the origin associated with the transaction"
+  @ApiPropertyOptional({
+    type: TransactionInstallmentsDto,
+    description:
+      "Splits amount into monthly installments starting on transactionDate (YYYY-MM-DD)."
   })
-  @IsNumber()
-  @Min(1)
-  @IsNotEmpty()
-  originId: number;
-
-  @NumberArrayValidations({
-    description: "The ID of the categories associated with the transaction",
-    example: [1, 2, 3],
-    required: true
-  })
-  categoriesIds: number[];
-
-  @NumberArrayValidations({
-    description: "The ID of the sub-categories associated with the transaction",
-    example: [1, 2, 3],
-    required: true
-  })
-  subCategoriesIds: number[];
+  @ValidateIf((input: CreateTransactionDto) => input.installments !== undefined)
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => TransactionInstallmentsDto)
+  installments?: TransactionInstallmentsDto;
 }

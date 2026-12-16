@@ -1,3 +1,4 @@
+import { TransactionInstallmentGroup } from "./transaction-installment-group.entity";
 import {
   Column,
   CreateDateColumn,
@@ -58,7 +59,7 @@ export class Transaction {
   amount: number;
 
   @Column({
-    type: "timestamp",
+    type: "timestamptz",
     name: "transaction_date"
   })
   transactionDate: Date;
@@ -72,17 +73,34 @@ export class Transaction {
 
   @CreateDateColumn({
     name: "created_at",
-    type: "timestamp",
+    type: "timestamptz",
     default: () => "CURRENT_TIMESTAMP"
   })
   createdAt: Date;
 
   @UpdateDateColumn({
     name: "updated_at",
-    type: "timestamp",
-    default: null
+    type: "timestamptz",
+    default: () => "CURRENT_TIMESTAMP"
   })
   updatedAt: Date;
+
+  @Column({ name: "installment_group_id", type: "int", nullable: true })
+  installmentGroupId?: number | null;
+
+  @Column({ name: "installment_number", type: "int", nullable: true })
+  installmentNumber?: number | null;
+
+  @ManyToOne(() => TransactionInstallmentGroup, { onDelete: "NO ACTION" })
+  @JoinColumn([
+    {
+      name: "installment_group_id",
+      referencedColumnName: "id",
+      foreignKeyConstraintName: "FK_transaction_installment_owner"
+    },
+    { name: "user_id", referencedColumnName: "userId" }
+  ])
+  installmentGroup?: TransactionInstallmentGroup | null;
 
   @ManyToOne(() => User, (user) => user.transactions)
   @JoinColumn({ name: "user_id" })

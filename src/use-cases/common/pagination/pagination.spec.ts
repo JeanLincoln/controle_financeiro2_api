@@ -47,4 +47,23 @@ describe("PaginationUseCase", () => {
       createPaginationResult: expect.any(Function)
     });
   });
+
+  it("keeps totals and returns an empty item range beyond the last page", async () => {
+    const { paginationParams, createPaginationResult } = await sut.execute(
+      2,
+      3
+    );
+
+    expect(createPaginationResult([], paginationParams, 3)).toEqual({
+      data: [],
+      pagination: expect.objectContaining({
+        page: 2,
+        from: 0,
+        to: 0,
+        total: 3,
+        totalPages: 1,
+        hasNext: false
+      })
+    });
+  });
 });

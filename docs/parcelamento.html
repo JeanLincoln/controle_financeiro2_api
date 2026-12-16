@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Parcelamento de transações · Controle Financeiro</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #182e2a;
+        --muted: #465e58;
+        --green: #176049;
+        --paper: #f7f7ef;
+        --line: #d5dfd2;
+        --soft: #e8f0e5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-padding-top: 1rem;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--paper);
+        font:
+          1rem/1.65 system-ui,
+          sans-serif;
+      }
+      header {
+        background: #143d33;
+        color: #faf9ec;
+        padding: clamp(2rem, 7vw, 6rem) max(1.25rem, calc((100% - 69rem) / 2));
+      }
+      header p {
+        max-width: 43rem;
+        margin: 1rem 0 0;
+        color: #d5e9de;
+        font-size: 1.16rem;
+      }
+      h1,
+      h2 {
+        font-family: Georgia, serif;
+        line-height: 1.12;
+        letter-spacing: -0.025em;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(2.55rem, 6vw, 5.2rem);
+        max-width: 14ch;
+      }
+      h2 {
+        margin: 0 0 1rem;
+        font-size: clamp(1.9rem, 4vw, 2.8rem);
+      }
+      h3 {
+        line-height: 1.3;
+        margin: 1.55rem 0 0.45rem;
+      }
+      p {
+        margin: 0.55rem 0 1rem;
+      }
+      main {
+        max-width: 73rem;
+        margin: auto;
+        display: grid;
+        grid-template-columns: 13rem minmax(0, 1fr);
+        gap: 3rem;
+        padding: 2rem;
+      }
+      nav {
+        align-self: start;
+        position: sticky;
+        top: 1rem;
+        border-left: 2px solid var(--line);
+        padding-left: 1rem;
+      }
+      nav strong {
+        display: block;
+        margin-bottom: 0.5rem;
+      }
+      nav a {
+        display: block;
+        padding: 0.27rem 0;
+      }
+      a {
+        color: var(--green);
+        text-underline-offset: 0.18em;
+      }
+      section {
+        padding: 1.65rem 0 2rem;
+        border-bottom: 1px solid var(--line);
+      }
+      section:last-child {
+        border-bottom: 0;
+      }
+      .note {
+        padding: 1rem 1.15rem;
+        background: var(--soft);
+        border-left: 3px solid var(--green);
+        border-radius: 0.2rem;
+      }
+      .table {
+        overflow: auto;
+        margin: 1rem 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        min-width: 24rem;
+      }
+      caption {
+        text-align: left;
+        font-weight: 650;
+        padding-bottom: 0.5rem;
+      }
+      th,
+      td {
+        padding: 0.65rem 0.8rem;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+      }
+      thead {
+        background: var(--soft);
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 0.9em;
+        overflow-wrap: anywhere;
+      }
+      p code,
+      li code,
+      td code {
+        background: var(--soft);
+        border-radius: 0.23rem;
+        padding: 0.08em 0.28em;
+      }
+      pre {
+        background: #162f29;
+        color: #eff8ed;
+        padding: 1rem 1.2rem;
+        border-radius: 0.55rem;
+        overflow: auto;
+        line-height: 1.55;
+      }
+      pre code {
+        overflow-wrap: normal;
+      }
+      li {
+        margin: 0.28rem 0;
+      }
+      dl {
+        margin: 1rem 0;
+      }
+      dt {
+        font-weight: 700;
+      }
+      dd {
+        margin: 0 0 0.85rem;
+        color: var(--muted);
+      }
+      footer {
+        color: var(--muted);
+        border-top: 1px solid var(--line);
+        padding: 1rem 1.25rem;
+        text-align: center;
+      }
+      @media (max-width: 780px) {
+        main {
+          display: block;
+          padding: 1rem 1.25rem;
+        }
+        nav {
+          position: static;
+          columns: 2;
+        }
+        nav strong {
+          column-span: all;
+        }
+      }
+      @media (max-width: 410px) {
+        nav {
+          columns: 1;
+        }
+      }
+      @media print {
+        header {
+          background: white;
+          color: black;
+          padding: 0;
+        }
+        header p,
+        pre {
+          color: black;
+        }
+        pre {
+          background: #eee;
+          white-space: pre-wrap;
+        }
+        main {
+          display: block;
+          padding: 0;
+        }
+        nav,
+        footer {
+          display: none;
+        }
+        h2,
+        h3 {
+          break-after: avoid;
+        }
+        tr {
+          break-inside: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Parcelamento de transações</h1>
+      <p>
+        Da compra de R$ 100,00 em três vezes ao que aparece no dashboard. Um
+        guia para usar a API e entender as decisões por trás da implementação.
+      </p>
+    </header>
+    <main id="inicio">
+      <nav aria-label="Índice">
+        <strong>Neste guia</strong>
+        <a href="#modelo">Modelo de dados</a>
+        <a href="#regra">Valores e datas</a>
+        <a href="#criar">Criação e idempotência</a>
+        <a href="#consultar">Consultas</a>
+        <a href="#editar">Edição e exclusão</a>
+        <a href="#arquitetura">Arquitetura e validação</a>
+        <a href="#banco">Banco e implantação</a>
+        <a href="#verificacao">Verificação</a>
+      </nav>
+      <article aria-label="Guia técnico do parcelamento">
+        <section id="modelo">
+          <h2>Uma compra, três transações</h2>
+          <p>
+            Ao parcelar uma compra, a API cria um grupo e uma transação por
+            parcela. As parcelas são lançamentos comuns para listagens, filtros,
+            rankings e saldo. Cada uma carrega o ID do grupo e seu número
+            original. A mesma modelagem atende receitas e despesas mensais.
+          </p>
+          <div
+            class="table"
+            tabindex="0"
+            role="region"
+            aria-label="Modelo de dados"
+          >
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Registro</th>
+                  <th scope="col">O que guarda</th>
+                  <th scope="col">Por que existe</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>transactions</code></th>
+                  <td>
+                    Valor, data, tipo, origem, categorias, subcategorias,
+                    <code>installmentGroupId</code> e
+                    <code>installmentNumber</code>.
+                  </td>
+                  <td>
+                    Reaproveita os fluxos de transação e contabiliza cada
+                    parcela no período em que ocorre.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">
+                    <code>transaction_installment_groups</code>
+                  </th>
+                  <td>
+                    Proprietário, total original, quantidade original e primeira
+                    data.
+                  </td>
+                  <td>
+                    Preserva o acordo original mesmo quando os lançamentos são
+                    editados ou removidos.
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">
+                    <code>transaction_creation_requests</code>
+                  </th>
+                  <td>
+                    Usuário, UUID da requisição, modo, hash do conteúdo e dados
+                    da resposta original.
+                  </td>
+                  <td>
+                    Permite reconhecer uma tentativa repetida após falha de rede
+                    ou exclusão do grupo.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            As colunas novas são opcionais no banco. Lançamentos anteriores à
+            migração continuam disponíveis com os metadados de parcelamento
+            nulos. A feature cobre o cronograma de lançamentos. Juros, faturas e
+            registro de pagamento ficam fora desse contrato.
+          </p>
+        </section>
+        <section id="regra">
+          <h2>Como a API divide valor e calendário</h2>
+          <p>
+            Para dividir R$ 100,00 em três, a API converte o total em
+            <strong>10.000 centavos</strong>. O quociente inteiro é 3.333, com
+            resto de 1. O centavo restante vai para a primeira parcela. Dividir
+            em inteiros garante que a soma seja igual ao total original, mesmo
+            quando a divisão tem resto.
+          </p>
+          <div
+            class="table"
+            tabindex="0"
+            role="region"
+            aria-label="Cronograma de exemplo"
+          >
+            <table>
+              <caption>
+                Compra em três vezes, iniciada em 31 de janeiro de 2026
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Parcela</th>
+                  <th scope="col">Data</th>
+                  <th scope="col">Valor</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">1</th>
+                  <td>31/01/2026</td>
+                  <td>R$ 33,34</td>
+                </tr>
+                <tr>
+                  <th scope="row">2</th>
+                  <td>28/02/2026</td>
+                  <td>R$ 33,33</td>
+                </tr>
+                <tr>
+                  <th scope="row">3</th>
+                  <td>31/03/2026</td>
+                  <td>R$ 33,33</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr>
+                  <th scope="row" colspan="2">Total</th>
+                  <td>R$ 100,00</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p>
+            A regra mantém o dia 31 como referência. Em fevereiro, usa o último
+            dia disponível e volta ao dia 31 em março. Cada mês é calculado a
+            partir da data original, o que evita deslocar as parcelas seguintes
+            quando um mês é curto.
+          </p>
+          <p>
+            O contrato aceita <strong>2 a 120 parcelas</strong> e valores com
+            até duas casas decimais. O total vai de R$ 0,02 a R$ 99.999.999,99,
+            respeitando a capacidade da coluna e o mínimo de R$ 0,01 por
+            parcela. Por exemplo, R$ 0,02 em três vezes retorna
+            <code>400</code>. O limite de quantidade também restringe o volume
+            de gravação de cada pedido.
+          </p>
+          <aside class="note">
+            <strong>Datas e instantes.</strong> O lançamento guarda a data da
+            parcela à meia-noite UTC. O front preserva esse dia ao exibi-lo. Os
+            campos de criação e atualização usam <code>timestamptz</code> e o
+            front pode exibir esses instantes na hora local. Os filtros do
+            gráfico recebem <code>YYYY-MM-DD</code> e usam o calendário UTC.
+          </aside>
+        </section>
+        <section id="criar">
+          <h2>Criar e repetir com segurança</h2>
+          <p>
+            Os exemplos usam uma sessão autenticada e IDs de origem e categorias
+            pertencentes ao usuário. O <code>POST</code> recebe o total e a data
+            inicial. A API calcula valores, números e datas individuais.
+          </p>
+          <p>
+            Os dois modos usam <code>application/json</code> e exigem
+            <code>idempotencyKey</code> no corpo. Uma chave ausente ou inválida
+            retorna <code>400</code>. Sem <code>installments</code>, valor e
+            data pertencem ao lançamento único, e a resposta é
+            <code>201</code> sem corpo. No parcelamento, <code>amount</code> é o
+            total e <code>transactionDate</code> é a primeira data.
+          </p>
+          <pre><code>POST /transaction
+Content-Type: application/json
+
+{
+  "name": "Notebook",
+  "description": "Compra em três vezes",
+  "type": "EXPENSE",
+  "originId": 7,
+  "categoriesIds": [2],
+  "subCategoriesIds": [],
+  "amount": 100,
+  "transactionDate": "2026-01-31",
+  "installments": { "count": 3 },
+  "idempotencyKey": "e0bd08b3-9679-44ab-acf0-b8d4421c9ae7"
+}</code></pre>
+          <pre><code>HTTP 201
+{ "groupId": 42, "installmentsCount": 3 }</code></pre>
+          <ol>
+            <li>
+              Depois da autenticação, a API valida o corpo com o DTO. O caso de
+              uso recebe os IDs e busca a origem, as categorias e as
+              subcategorias. Ele verifica se cada associação pertence ao usuário
+              e encaminha as entidades carregadas para a gravação.
+            </li>
+            <li>
+              O caso de uso calcula um hash SHA-256 do conteúdo da criação e
+              gera o cronograma quando há parcelamento. Os IDs de categorias e
+              subcategorias são ordenados para que a ordem em que chegam não
+              altere o hash.
+            </li>
+            <li>
+              O repositório padroniza o UUID em minúsculas e usa a chave com o
+              ID do usuário para adquirir um lock transacional. A padronização
+              garante que duas grafias do mesmo UUID disputem o mesmo lock.
+            </li>
+            <li>
+              Sob o lock, o repositório consulta o recibo. Para um pedido novo,
+              a criação e o recibo são gravados na mesma transação. Uma falha de
+              gravação desfaz tudo.
+            </li>
+          </ol>
+          <dl>
+            <dt>Outra compra tem exatamente os mesmos dados</dt>
+            <dd>
+              Com uma nova chave, o back verifica se o usuário concluiu um
+              cadastro idêntico nos últimos 60 segundos. Se encontrar, devolve
+              <code>TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED</code> com
+              status <code>409</code>. Ao clicar em
+              <strong>Criar mesmo assim</strong>, o front reenvia a mesma chave
+              com <code>confirmDuplicate: true</code>. O usuário também pode
+              voltar e editar os dados.
+            </dd>
+            <dt>A conexão caiu antes da resposta</dt>
+            <dd>
+              Reenvie o mesmo corpo com o mesmo UUID. Com as associações ainda
+              válidas, a API devolve o resultado original se o primeiro pedido
+              já foi gravado.
+            </dd>
+            <dt>O total muda de R$ 100,00 para R$ 120,00 com a mesma chave</dt>
+            <dd>
+              A API retorna <code>409 Conflict</code>. A chave identifica uma
+              única intenção de criação por usuário. Trocar de avulsa para
+              parcelada com a mesma chave também retorna <code>409</code>.
+            </dd>
+            <dt>O grupo foi excluído e chega uma repetição atrasada</dt>
+            <dd>
+              O recibo permanece e a API devolve os identificadores originais se
+              as associações continuarem válidas. Se uma categoria tiver sido
+              excluída, por exemplo, a busca retorna <code>404</code>
+              antes da consulta ao recibo. Para uma nova compra intencional,
+              gere outro UUID.
+            </dd>
+          </dl>
+        </section>
+        <section id="consultar">
+          <h2>Consultar parcelas e totais</h2>
+          <pre><code>GET /transaction/installments/42?page=1&amp;limit=2</code></pre>
+          <p>
+            A consulta devolve <code>group</code>,
+            <code>currentTotalAmount</code>, <code>remainingCount</code>,
+            <code>data</code> e <code>pagination</code>. No exemplo, a página
+            contém duas parcelas, <code>remainingCount</code> vale 3 e
+            <code>currentTotalAmount</code> vale 100. A página é limitada a 50
+            registros e a ordenação usa o número da parcela.
+          </p>
+          <p>
+            A soma e a contagem usam todas as parcelas existentes. O repositório
+            lê grupo, página e total na mesma visão do banco com
+            <code>REPEATABLE READ</code>, para que uma exclusão concorrente não
+            produza partes da resposta de momentos diferentes. Um grupo ausente
+            ou de outro usuário retorna <code>404</code>.
+          </p>
+          <p>
+            As leituras de transações incluem <code>installmentGroupId</code>,
+            <code>installmentNumber</code> e <code>installmentGroup</code>, que
+            informa a quantidade original. Isso permite exibir “2 de 3” na
+            listagem com os dados da própria linha. Para ver as demais parcelas,
+            use a rota do grupo. A listagem comum também ganhou ID como
+            desempate na ordenação, útil quando várias parcelas têm o mesmo
+            instante de criação.
+          </p>
+        </section>
+        <section id="editar">
+          <h2>Editar ou excluir com o escopo certo</h2>
+          <p>
+            Atualização e exclusão usam o <strong>ID da transação</strong> da
+            parcela na URL. O ID do grupo é usado na consulta do grupo. O escopo
+            é calculado pelo número original, de modo que mover um vencimento
+            para outro mês não muda quais parcelas são “seguintes”.
+          </p>
+          <div
+            class="table"
+            tabindex="0"
+            role="region"
+            aria-label="Escopos de atualização e exclusão"
+          >
+            <table>
+              <caption>
+                Efeito de selecionar a segunda parcela de um grupo com três
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Escopo</th>
+                  <th scope="col">Parcelas selecionadas</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>SINGLE</code> (padrão)</th>
+                  <td>2</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>THIS_AND_FOLLOWING</code></th>
+                  <td>2 e 3</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>ALL</code></th>
+                  <td>1, 2 e 3</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>Exemplo de atualização coletiva</h3>
+          <pre><code>PUT /transaction/102?scope=THIS_AND_FOLLOWING&amp;changeAmount=true&amp;changeDate=true
+Content-Type: application/json
+
+{
+  "name": "Notebook revisado",
+  "description": "Novo vencimento",
+  "type": "EXPENSE",
+  "originId": 7,
+  "categoriesIds": [2],
+  "subCategoriesIds": [],
+  "amount": 35,
+  "transactionDate": "2026-04-30"
+}</code></pre>
+          <p>
+            Se 102 é a parcela 2, ela passa para 30/04 com R$ 35,00 e a parcela
+            3 para 30/05 com R$ 35,00. A primeira fica em 31/01 com R$ 33,34. O
+            total original continua R$ 100,00 e o atual passa a R$ 103,34.
+          </p>
+          <p>
+            Em alterações coletivas, omitir as flags ou enviar
+            <code>false</code> preserva valores e datas. Assim, renomear o grupo
+            pela rota de atualização mantém a distribuição original dos
+            centavos. O DTO lê as strings de query explicitamente, para que
+            <code>"false"</code> continue falso. O corpo segue o formato
+            completo do <code>PUT</code>. Em <code>SINGLE</code>, valor e data
+            são atualizados normalmente. Uma lacuna mantém seu intervalo mensal
+            ao reprogramar. Reagendar as parcelas 1 e 3 de um grupo sem a
+            parcela 2 mantém dois meses entre elas.
+          </p>
+          <h3>Exemplo de exclusão parcial</h3>
+          <pre><code>DELETE /transaction/102?scope=SINGLE
+HTTP 204</code></pre>
+          <p>
+            No cronograma original, excluir a segunda deixa as parcelas 1 e 3
+            com R$ 66,67 ao todo e contagem atual de 2. A etiqueta “3 de 3”
+            continua válida porque o número e a quantidade originais são
+            preservados. Ao excluir a última parcela, o grupo é removido na
+            mesma transação. O lock de escrita do grupo faz edições e exclusões
+            concorrentes trabalharem sobre uma seleção atualizada.
+          </p>
+        </section>
+        <section id="arquitetura">
+          <h2>Onde fica cada responsabilidade</h2>
+          <dl>
+            <dt>Controller, DTOs e autenticação</dt>
+            <dd>
+              Tratam a entrada HTTP. Na criação, o controller recebe o corpo
+              validado por meio de <code>@Body()</code> e encaminha os IDs ao
+              caso de uso junto com o identificador do usuário autenticado.
+            </dd>
+            <dt>Casos de uso</dt>
+            <dd>
+              Orquestram criação, busca, atualização e exclusão. Os casos de uso
+              de busca por ID verificam a existência e a propriedade das
+              transações e das associações. O caso de uso de criação escolhe
+              entre o fluxo avulso e o parcelado. Os casos de uso reaproveitam a
+              paginação e lançam as exceções HTTP do Nest. Um conflito de
+              criação gera <code>409</code>. Quando uma criação duplicada exige
+              confirmação, a resposta inclui o código
+              <code>TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED</code>. Uma
+              parcela que deixou de existir gera <code>404</code> e um
+              cronograma inválido gera <code>400</code>. Uma falha inesperada de
+              persistência continua seguindo o tratamento geral da aplicação.
+            </dd>
+            <dt>Funções de cronograma e seleção</dt>
+            <dd>
+              Isolam cálculo em centavos, datas mensais, seleção por número e
+              aplicação das mudanças em funções nomeadas. É possível verificar
+              cada regra sem misturar seu raciocínio com SQL ou HTTP.
+            </dd>
+            <dt>Repositório de transações TypeORM</dt>
+            <dd>
+              Grava campos explícitos e mantém a seleção sob lock, as gravações
+              e a remoção de grupos vazios no mesmo
+              <code>EntityManager</code>. A regra de negócio pode ser lida
+              isoladamente, e a garantia de atomicidade fica visível no ponto de
+              persistência.
+            </dd>
+          </dl>
+          <p>
+            Campos controlados pelo servidor, como
+            <code>installmentNumber</code> e <code>installmentGroupId</code>,
+            são rejeitados no corpo. A proteção cobre lançamentos comuns e
+            parcelados. As validações de valor de transação aceitam centavos a
+            partir de R$ 0,01 para suportar o menor lançamento parcelado, com
+            limite e precisão compatíveis com o armazenamento.
+          </p>
+        </section>
+        <section id="banco">
+          <h2>O que muda no banco e no deploy</h2>
+          <p>
+            A migração
+            <code>1789683249745-create-transaction-installments.ts</code>
+            adiciona as tabelas, as colunas opcionais e os índices. A chave
+            estrangeira composta verifica que parcela e grupo pertencem ao mesmo
+            usuário. Uma restrição exige vínculo e número juntos, e outra impede
+            números duplicados no grupo. Isso protege os dados mesmo em uma
+            escrita fora do fluxo HTTP. O índice por usuário e data dá suporte a
+            filtros de período.
+          </p>
+          <ol>
+            <li>
+              Aplicar <code>pnpm migration:up</code>. Para preservar horários em
+              uma base de teste já preenchida, informar o fuso anterior com
+              <code>TRANSACTION_LEGACY_TIMEZONE</code>.
+            </li>
+            <li>
+              Publicar a API e validar a criação avulsa e parcelada em
+              <code>POST /transaction</code>. Depois, publicar o front-end.
+            </li>
+            <li>Verificar a página do grupo e o dashboard.</li>
+          </ol>
+          <p>
+            A migração de horários de transação converte
+            <code>created_at</code> e <code>updated_at</code> para
+            <code>timestamptz</code>. Use versões compatíveis da API e do front
+            no rollback de aplicação. O <code>down</code> do parcelamento remove
+            vínculos e recibos.
+          </p>
+        </section>
+        <section id="verificacao">
+          <h2>Como validar a implementação</h2>
+          <p>
+            Execute o build, o ESLint, o Jest e <code>git diff --check</code>. A
+            suíte Jest verifica os DTOs, os casos de uso, os cálculos de
+            parcelamento e as rotas com repositórios simulados.
+          </p>
+          <p>
+            Use PostgreSQL descartável para verificações de migração,
+            concorrência e rollback. Consulte os comandos da suíte e os passos
+            de implantação na
+            <a href="parcelamento.md">documentação operacional</a>.
+          </p>
+        </section>
+      </article>
+    </main>
+    <footer><a href="#inicio">Voltar ao índice</a></footer>
+  </body>
+</html>

@@ -1,17 +1,20 @@
-import {
-  CurrentMonthTransactions,
-  LastMonthTransactions
-} from "@domain/repositories/transaction.repository";
+import { BalanceTransactionTotals } from "@domain/repositories/transaction.repository";
 import { CurrentBalance } from "@use-cases/dashboard/balance/balance.use-case";
-import { USER_1_TRANSACTIONS_MOCK } from "./transaction.mock";
-import { TransactionType } from "@domain/entities/transaction.entity";
 
-export const EMPTY_INCOMES_AND_EXPENSES_MOCK: CurrentMonthTransactions &
-  LastMonthTransactions = {
-  currentMonthExpenses: [[], 0],
-  currentMonthIncomes: [[], 0],
-  lastMonthExpenses: [[], 0],
-  lastMonthIncomes: [[], 0]
+const emptyMonth = {
+  expensesInCents: 0,
+  incomesInCents: 0,
+  transactionCount: 0
+};
+const fullMonth = {
+  expensesInCents: 10_000,
+  incomesInCents: 20_000,
+  transactionCount: 2
+};
+
+export const EMPTY_INCOMES_AND_EXPENSES_MOCK: BalanceTransactionTotals = {
+  currentMonth: emptyMonth,
+  lastMonth: emptyMonth
 };
 
 export const EMPTY_BALANCE_MOCK: CurrentBalance = {
@@ -43,29 +46,9 @@ export const EMPTY_BALANCE_MOCK: CurrentBalance = {
   }
 };
 
-export const ONLY_CURRENT_MONTH_TRANSACTIONS_MOCK: CurrentMonthTransactions &
-  LastMonthTransactions = {
-  ...EMPTY_INCOMES_AND_EXPENSES_MOCK,
-  currentMonthExpenses: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.EXPENSE,
-        amount: 100
-      }
-    ],
-    1
-  ],
-  currentMonthIncomes: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.INCOME,
-        amount: 200
-      }
-    ],
-    1
-  ]
+export const ONLY_CURRENT_MONTH_TRANSACTIONS_MOCK: BalanceTransactionTotals = {
+  currentMonth: fullMonth,
+  lastMonth: emptyMonth
 };
 
 export const ONLY_CURRENT_MONTH_BALANCE_MOCK: CurrentBalance = {
@@ -92,29 +75,9 @@ export const ONLY_CURRENT_MONTH_BALANCE_MOCK: CurrentBalance = {
   }
 };
 
-export const ONLY_LAST_MONTH_TRANSACTIONS_MOCK: CurrentMonthTransactions &
-  LastMonthTransactions = {
-  ...EMPTY_INCOMES_AND_EXPENSES_MOCK,
-  lastMonthExpenses: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.EXPENSE,
-        amount: 100
-      }
-    ],
-    1
-  ],
-  lastMonthIncomes: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.INCOME,
-        amount: 200
-      }
-    ],
-    1
-  ]
+export const ONLY_LAST_MONTH_TRANSACTIONS_MOCK: BalanceTransactionTotals = {
+  currentMonth: emptyMonth,
+  lastMonth: fullMonth
 };
 
 export const ONLY_LAST_MONTH_BALANCE_MOCK: CurrentBalance = {
@@ -141,13 +104,9 @@ export const ONLY_LAST_MONTH_BALANCE_MOCK: CurrentBalance = {
   }
 };
 
-export const NORMAL_TRANSACTIONS_MOCK: CurrentMonthTransactions &
-  LastMonthTransactions = {
-  currentMonthExpenses:
-    ONLY_CURRENT_MONTH_TRANSACTIONS_MOCK.currentMonthExpenses,
-  currentMonthIncomes: ONLY_CURRENT_MONTH_TRANSACTIONS_MOCK.currentMonthIncomes,
-  lastMonthExpenses: ONLY_LAST_MONTH_TRANSACTIONS_MOCK.lastMonthExpenses,
-  lastMonthIncomes: ONLY_LAST_MONTH_TRANSACTIONS_MOCK.lastMonthIncomes
+export const NORMAL_TRANSACTIONS_MOCK: BalanceTransactionTotals = {
+  currentMonth: fullMonth,
+  lastMonth: fullMonth
 };
 
 export const NORMAL_BALANCE_MOCK: CurrentBalance = {
@@ -183,48 +142,13 @@ export const NORMAL_BALANCE_MOCK: CurrentBalance = {
   }
 };
 
-export const MIXED_TRANSACTIONS_MOCK: CurrentMonthTransactions &
-  LastMonthTransactions = {
-  currentMonthExpenses: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.EXPENSE,
-        amount: 50
-      }
-    ],
-    1
-  ],
-  currentMonthIncomes: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.INCOME,
-        amount: 0
-      }
-    ],
-    1
-  ],
-  lastMonthExpenses: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.EXPENSE,
-        amount: 100
-      }
-    ],
-    1
-  ],
-  lastMonthIncomes: [
-    [
-      {
-        ...USER_1_TRANSACTIONS_MOCK[0],
-        type: TransactionType.INCOME,
-        amount: 200
-      }
-    ],
-    1
-  ]
+export const MIXED_TRANSACTIONS_MOCK: BalanceTransactionTotals = {
+  currentMonth: {
+    expensesInCents: 5000,
+    incomesInCents: 0,
+    transactionCount: 2
+  },
+  lastMonth: fullMonth
 };
 
 export const MIXED_BALANCE_MOCK: CurrentBalance = {

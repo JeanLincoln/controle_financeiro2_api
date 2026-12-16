@@ -4,12 +4,15 @@ export const sortQuery = (sortBy: string, sortOrder: string) => {
   if (!hasASubLevel) return { [sortBy]: sortOrder };
 
   const sortObjectArray = sortBy.split(".");
-  const formattedObject = sortObjectArray.reduce((acc, key: string, index) => {
-    if (index === sortObjectArray.length - 1) {
-      return { [key]: sortOrder };
-    }
+  const formattedObject = sortObjectArray.reduceRight(
+    (acc, key: string, index) => {
+      if (index === sortObjectArray.length - 1) {
+        return { [key]: sortOrder };
+      }
 
-    return { [key]: acc };
-  }, {});
+      return { [key]: acc };
+    },
+    {}
+  );
   return formattedObject;
 };

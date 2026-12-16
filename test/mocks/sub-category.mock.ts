@@ -5,11 +5,6 @@ import {
 import { SubCategory } from "@domain/entities/sub-category.entity";
 import { USER_MOCK, USER_MOCK_2 } from "./user.mock";
 import {
-  BodySubCategoriesAuthenticatedRequest,
-  ParamSubCategoryAuthenticatedRequest,
-  QuerySubCategoryAuthenticatedRequest
-} from "@use-cases/sub-category/find-and-validate/find-and-validate.use-case";
-import {
   USER_1_CATEGORIES_MOCK,
   USER_2_CATEGORIES_MOCK
 } from "./category.mock";
@@ -99,46 +94,3 @@ export const SUB_CATEGORIES_OPTIONS_TO_REPOSITORY_PARAMS_MOCK = {
   search: "",
   categoriesIds: USER_1_CATEGORIES_MOCK.map((category) => category.id)
 };
-
-export const PARAM_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  params: {
-    subCategoryId: SUB_CATEGORY_MOCK_1.id.toString()
-  }
-} as ParamSubCategoryAuthenticatedRequest;
-
-export const QUERY_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    subCategoriesIds: USER_1_SUB_CATEGORIES_MOCK.map((subCategory) =>
-      subCategory.id.toString()
-    )
-  }
-} as QuerySubCategoryAuthenticatedRequest;
-
-export const BODY_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    subCategoriesIds: USER_1_SUB_CATEGORIES_MOCK.map(
-      (subCategory) => subCategory.id
-    )
-  }
-} as BodySubCategoriesAuthenticatedRequest;
-
-export const NO_CONTENT_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK
-} as ParamSubCategoryAuthenticatedRequest;
-
-export const EMPTY_QUERY_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    subCategoriesIds: [] as string[]
-  }
-} as QuerySubCategoryAuthenticatedRequest;
-
-export const EMPTY_BODY_SUB_CATEGORY_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    subCategoriesIds: [] as number[]
-  }
-} as BodySubCategoriesAuthenticatedRequest;

@@ -17,7 +17,7 @@ import {
   CreateSubCategoryParams
 } from "./dto/create.dto";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
-import { ApiCookieAuth } from "@nestjs/swagger";
+import { ApiCookieAuth, ApiParam } from "@nestjs/swagger";
 import { FindAllSubCategoryUseCase } from "@use-cases/sub-category/find-all/find-all.use-case";
 import { DeleteSubCategoryUseCase } from "@use-cases/sub-category/delete/delete.use-case";
 import {
@@ -29,21 +29,19 @@ import { DeleteSubCategoryParamDto } from "./dto/delete.dto";
 import { FindSubCategoryByIdParamDto } from "./dto/find-by-id.dto";
 import { FindAllSubCategoryQueryDto } from "./dto/find-all.dto";
 import { ExcludeFields } from "@infra/commons/decorators/fields-to-exclude.decorator";
-import { CategoryValidationGuard } from "@infra/commons/guards/category/category-validation.guard";
-import { ParamCategoryAuthenticatedRequest } from "@use-cases/category/find-and-validate/find-and-validate.use-case";
-import { SubCategoryValidationGuard } from "@infra/commons/guards/sub-category/sub-category-validation.guard";
-import { ParamSubCategoryAuthenticatedRequest } from "@use-cases/sub-category/find-and-validate/find-and-validate.use-case";
 import { OptionsSubCategoryQueryDto } from "./dto/options.dto";
 import { SubCategoryOption } from "@domain/repositories/sub-category.repository";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import { OptionsSubCategoryUseCase } from "@use-cases/sub-category/options/options.use-case";
 import type { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
+import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 
 @ApiCookieAuth()
-@UseGuards(AuthGuard, CategoryValidationGuard)
+@UseGuards(AuthGuard)
 @Controller("sub-categories")
 export class SubCategoryController {
   constructor(
+    private readonly findSubCategoryByIdUseCase: FindSubCategoryByIdUseCase,
     private readonly createSubCategoryUseCase: CreateSubCategoryUseCase,
     private readonly findAllSubCategoryUseCase: FindAllSubCategoryUseCase,
     private readonly deleteSubCategoryUseCase: DeleteSubCategoryUseCase,
@@ -61,54 +59,69 @@ export class SubCategoryController {
 
   @Post(":categoryId")
   async create(
-    @Req() req: ParamCategoryAuthenticatedRequest,
-    @Param() _: CreateSubCategoryParams,
+    @Req() req: AuthenticatedRequest,
+    @Param() params: CreateSubCategoryParams,
     @Body() createSubCategoryDto: CreateSubCategoryBodyDto
   ) {
-    return this.createSubCategoryUseCase.execute(req, createSubCategoryDto);
+    return this.createSubCategoryUseCase.execute(
+      req.user.id,
+      params.categoryId,
+      createSubCategoryDto
+    );
   }
 
   @Get("options")
   async options(
-    @Req() req: ParamCategoryAuthenticatedRequest,
+    @Req() req: AuthenticatedRequest,
     @Query() queryParams: OptionsSubCategoryQueryDto
   ): Promise<PaginatedResult<SubCategoryOption>> {
     return this.optionsSubCategoryUseCase.execute(req.user.id, queryParams);
   }
 
-  @UseGuards(SubCategoryValidationGuard)
   @ExcludeFields("user")
   @Get(":categoryId/:subCategoryId")
   async findById(
-    @Req() req: ParamSubCategoryAuthenticatedRequest,
-    @Param() _: FindSubCategoryByIdParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: FindSubCategoryByIdParamDto
   ) {
-    return req.subCategory;
+    return this.findSubCategoryByIdUseCase.execute({
+      userId: req.user.id,
+      categoryId: params.categoryId,
+      subCategoryId: params.subCategoryId
+    });
   }
 
-  @UseGuards(SubCategoryValidationGuard)
   @Put(":categoryId/:subCategoryId")
+  @ApiParam({
+    name: "categoryId",
+    description:
+      "Destination category id. Use a different owned category to move the sub-category.",
+    type: Number
+  })
   async update(
     @Req()
-    req: ParamSubCategoryAuthenticatedRequest &
-      ParamCategoryAuthenticatedRequest,
-    @Param() _: UpdateSubCategoryParamDto,
+    req: AuthenticatedRequest,
+    @Param() params: UpdateSubCategoryParamDto,
     @Body() updateSubCategoryDto: UpdateSubCategoryBodyDto
   ) {
     return this.updateSubCategoryUseCase.execute(
-      req.subCategory.id,
-      req.category.id,
+      req.user.id,
+      params.categoryId,
+      params.subCategoryId,
       updateSubCategoryDto
     );
   }
 
-  @UseGuards(SubCategoryValidationGuard)
   @HttpCode(204)
   @Delete(":categoryId/:subCategoryId")
   async delete(
-    @Req() req: ParamSubCategoryAuthenticatedRequest,
-    @Param() _: DeleteSubCategoryParamDto
+    @Req() req: AuthenticatedRequest,
+    @Param() params: DeleteSubCategoryParamDto
   ) {
-    return this.deleteSubCategoryUseCase.execute(req.subCategory.id);
+    return this.deleteSubCategoryUseCase.execute(
+      req.user.id,
+      params.categoryId,
+      params.subCategoryId
+    );
   }
 }

@@ -1,6 +1,6 @@
 import { ApiProperty } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsNotEmpty, IsNumber, IsOptional, Min } from "class-validator";
+import { IsNotEmpty, IsInt, IsOptional, Max, Min } from "class-validator";
 import { IsString } from "class-validator";
 
 export class CreateSubCategoryParams {
@@ -8,8 +8,9 @@ export class CreateSubCategoryParams {
     description: "The category id",
     example: 1
   })
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(2_147_483_647)
   @IsNotEmpty()
   @Transform(({ value }) => Number(value))
   categoryId: number;

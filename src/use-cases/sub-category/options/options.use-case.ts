@@ -1,3 +1,4 @@
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import {
   SubCategoryRepository,
@@ -11,7 +12,8 @@ import { PaginationUseCase } from "@use-cases/common/pagination/pagination.use-c
 export class OptionsSubCategoryUseCase {
   constructor(
     private readonly subCategoryRepository: SubCategoryRepository,
-    private readonly paginationUseCase: PaginationUseCase
+    private readonly paginationUseCase: PaginationUseCase,
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase
   ) {}
 
   async execute(
@@ -19,6 +21,11 @@ export class OptionsSubCategoryUseCase {
     queryParams: SubCategoryOptionsToUseCaseParams
   ): Promise<PaginatedResult<SubCategoryOption>> {
     const { sortOrder, limit, page, search, categoriesIds } = queryParams;
+
+    await this.findCategoryByIdUseCase.findAll({
+      userId,
+      categoriesIds: categoriesIds ?? []
+    });
 
     const { paginationParams, repositoryParams, createPaginationResult } =
       await this.paginationUseCase.execute(page, limit);

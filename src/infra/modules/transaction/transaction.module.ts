@@ -1,7 +1,6 @@
 import { Module } from "@nestjs/common";
 import { DatabaseModule } from "../database/database.module";
 import { AuthModule } from "../auth/auth.module";
-import { ExceptionsModule } from "../exceptions/exceptions.module";
 import { UserModule } from "../user/user.module";
 import { CreateTransactionUseCase } from "@use-cases/transaction/create/create.use-case";
 import { TransactionController } from "@infra/controllers/transaction/transaction.controller";
@@ -12,13 +11,12 @@ import { FindAllTransactionUseCase } from "@use-cases/transaction/find-all/find-
 import { UpdateTransactionUseCase } from "@use-cases/transaction/update/update.use-case";
 import { DeleteTransactionUseCase } from "@use-cases/transaction/delete/delete.use-case";
 import { PaginationModule } from "../pagination/pagination.module";
-import { FindAndValidateTransactionUseCase } from "@use-cases/transaction/find-and-validate/find-and-validate.use-case";
+import { FindTransactionByIdUseCase } from "@use-cases/transaction/find-by-id/find-by-id.use-case";
 
 @Module({
   imports: [
     DatabaseModule,
     AuthModule,
-    ExceptionsModule,
     UserModule,
     CategoryModule,
     SubCategoryModule,
@@ -28,11 +26,10 @@ import { FindAndValidateTransactionUseCase } from "@use-cases/transaction/find-a
   controllers: [TransactionController],
   providers: [
     CreateTransactionUseCase,
-    FindAndValidateTransactionUseCase,
     FindAllTransactionUseCase,
+    FindTransactionByIdUseCase,
     UpdateTransactionUseCase,
     DeleteTransactionUseCase
-  ],
-  exports: [FindAndValidateTransactionUseCase]
+  ]
 })
 export class TransactionModule {}

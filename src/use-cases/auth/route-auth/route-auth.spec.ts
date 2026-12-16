@@ -1,9 +1,8 @@
+import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import { JwtAdapter } from "@domain/adapters/jwt.adapter";
 import { RouteAuthUseCase } from "./route-auth.use-case";
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
-import { ExceptionsAdapterStub } from "@test/stubs/adapters/exceptions.stub";
 import { JwtAdapterStub } from "@test/stubs/adapters/jwt.stub";
 import { USER_MOCK } from "@test/mocks/user.mock";
 import {
@@ -12,21 +11,19 @@ import {
 } from "@test/mocks/auth.mock";
 
 describe("RouteAuthUseCase", () => {
-  let sut: RouteAuthUseCase;
-  let jwtAdapter: JwtAdapter;
-  let exceptionAdapter: ExceptionsAdapter;
-  let userRepository: UserRepository;
+  function setupTest() {
+    const jwtAdapter: JwtAdapter = new JwtAdapterStub();
+    const userRepository: UserRepository = new UserRepositoryStub();
+    const sut: RouteAuthUseCase = new RouteAuthUseCase(
+      jwtAdapter,
+      userRepository
+    );
 
-  beforeEach(async () => {
-    jwtAdapter = new JwtAdapterStub();
-    exceptionAdapter = new ExceptionsAdapterStub();
-    userRepository = new UserRepositoryStub();
-    sut = new RouteAuthUseCase(jwtAdapter, exceptionAdapter, userRepository);
-  });
+    return { sut, jwtAdapter, userRepository };
+  }
 
   it("should return true if the user is authenticated", async () => {
-    jest.spyOn(exceptionAdapter, "forbidden");
-    jest.spyOn(exceptionAdapter, "unauthorized");
+    const { sut, jwtAdapter, userRepository } = setupTest();
     jest.spyOn(jwtAdapter, "verifyToken").mockResolvedValue({
       id: "1"
     });
@@ -37,7 +34,6 @@ describe("RouteAuthUseCase", () => {
     const result = await sut.execute(AUTHENTICATED_REQUEST_MOCK);
 
     testUtils.resultExpectations(result, true);
-    testUtils.notCalledExpectations([exceptionAdapter.forbidden]);
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: jwtAdapter.verifyToken,
@@ -50,90 +46,70 @@ describe("RouteAuthUseCase", () => {
     });
   });
 
-  it("should return false and throw an error if the token is not provided", async () => {
+  it("should reject the request if the token is not provided", async () => {
+    const { sut, jwtAdapter, userRepository } = setupTest();
     jest.spyOn(userRepository, "findUserWithAllProps");
     jest.spyOn(jwtAdapter, "verifyToken");
-    jest.spyOn(exceptionAdapter, "forbidden");
-    jest.spyOn(exceptionAdapter, "unauthorized");
 
-    const result = await sut.execute(NON_AUTHENTICATED_REQUEST_MOCK);
+    const request = sut.execute(NON_AUTHENTICATED_REQUEST_MOCK);
 
-    testUtils.resultExpectations(result, false);
+    await expect(request).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "Unauthorized"
+    });
 
     testUtils.notCalledExpectations([
-      exceptionAdapter.forbidden,
       userRepository.findUserWithAllProps,
       jwtAdapter.verifyToken
     ]);
-
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionAdapter.unauthorized,
-      calledWith: [{ message: "Unauthorized" }]
-    });
   });
 
-  it("should return false when cookie exists but authorization token is missing", async () => {
+  it("should reject the request when cookie exists but authorization token is missing", async () => {
+    const { sut, jwtAdapter, userRepository } = setupTest();
     jest.spyOn(userRepository, "findUserWithAllProps");
     jest.spyOn(jwtAdapter, "verifyToken");
-    jest.spyOn(exceptionAdapter, "forbidden");
-    jest.spyOn(exceptionAdapter, "unauthorized");
 
-    const result = await sut.execute({
+    const request = sut.execute({
       headers: { cookie: "Session=abc123" }
     } as typeof AUTHENTICATED_REQUEST_MOCK);
 
-    testUtils.resultExpectations(result, false);
+    await expect(request).rejects.toBeInstanceOf(UnauthorizedException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "Unauthorized"
+    });
     testUtils.notCalledExpectations([
-      exceptionAdapter.forbidden,
       userRepository.findUserWithAllProps,
       jwtAdapter.verifyToken
     ]);
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionAdapter.unauthorized,
-      calledWith: [{ message: "Unauthorized" }]
-    });
   });
 
-  it("should return false and throw an error if the token is invalid", async () => {
+  it("should reject the request if the token is invalid", async () => {
+    const { sut, jwtAdapter, userRepository } = setupTest();
     jest.spyOn(userRepository, "findUserWithAllProps");
     jest.spyOn(jwtAdapter, "verifyToken").mockResolvedValue(undefined);
-    jest.spyOn(exceptionAdapter, "forbidden");
-    jest.spyOn(exceptionAdapter, "unauthorized");
 
-    const result = await sut.execute(AUTHENTICATED_REQUEST_MOCK);
+    const request = sut.execute(AUTHENTICATED_REQUEST_MOCK);
 
-    testUtils.resultExpectations(result, false);
-
-    testUtils.notCalledExpectations([
-      exceptionAdapter.unauthorized,
-      userRepository.findUserWithAllProps
-    ]);
-
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionAdapter.forbidden,
-      calledWith: [{ message: "Invalid token" }]
+    await expect(request).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "Invalid token"
     });
+
+    testUtils.notCalledExpectations([userRepository.findUserWithAllProps]);
   });
 
   it("should throw an error if the user is not found", async () => {
-    jest.spyOn(exceptionAdapter, "forbidden");
-    jest.spyOn(exceptionAdapter, "unauthorized");
+    const { sut, jwtAdapter, userRepository } = setupTest();
     jest.spyOn(jwtAdapter, "verifyToken").mockResolvedValue({
       id: "1"
     });
     jest.spyOn(userRepository, "findUserWithAllProps").mockResolvedValue(null);
 
-    const result = await sut.execute(AUTHENTICATED_REQUEST_MOCK);
+    const request = sut.execute(AUTHENTICATED_REQUEST_MOCK);
 
-    testUtils.resultExpectations(result, false);
-    testUtils.notCalledExpectations([exceptionAdapter.unauthorized]);
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionAdapter.forbidden,
-      calledWith: [{ message: "Invalid token" }]
+    await expect(request).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(request).rejects.toHaveProperty("response", {
+      message: "Invalid token"
     });
     testUtils.timesCalledExpectations({
       times: 1,

@@ -10,7 +10,7 @@ import {
   SubCategoryRepository
 } from "@domain/repositories/sub-category.repository";
 import { InjectRepository } from "@nestjs/typeorm";
-import { getLastAndCurrentDates } from "src/utils/time/get-last-and-current-dates";
+import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import { In, Repository } from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
 
@@ -155,8 +155,18 @@ export class TypeOrmSubCategoryRepository implements SubCategoryRepository {
     });
   }
 
-  async delete(id: number): Promise<void> {
-    await this.subCategoryRepository.delete(id);
+  async delete({
+    subCategoryId,
+    categoryId
+  }: {
+    subCategoryId: number;
+    categoryId: number;
+  }): Promise<boolean> {
+    const result = await this.subCategoryRepository.delete({
+      id: subCategoryId,
+      category: { id: categoryId }
+    });
+    return result.affected === 1;
   }
 
   async getCurrentMonthTopFiveSubCategories(

@@ -82,7 +82,10 @@ export abstract class SubCategoryRepository {
     categoryId: number,
     subCategory: CreateOrUpdateAllSubCategoryProps
   ): Promise<void>;
-  abstract delete(id: number): Promise<void>;
+  abstract delete(params: {
+    subCategoryId: number;
+    categoryId: number;
+  }): Promise<boolean>;
   abstract getCurrentMonthTopFiveSubCategories(
     userId: number,
     type?: TransactionType
