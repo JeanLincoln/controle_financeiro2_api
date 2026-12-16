@@ -7,7 +7,13 @@ import {
 } from "@infra/commons/decorators/dto-decorators/sort-dto.decorator";
 import { PaginationQueryDto } from "@infra/commons/dto/pagination.dto";
 import { ApiPropertyOptional } from "@nestjs/swagger";
-import { ArrayMinSize, IsOptional, IsString } from "class-validator";
+import {
+  ArrayMinSize,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max
+} from "class-validator";
 import { CreateSubCategoryParams } from "./create.dto";
 
 export class FindAllSubCategoryParams extends CreateSubCategoryParams {}
@@ -42,5 +48,7 @@ export class FindAllSubCategoryQueryDto extends PaginationQueryDto {
     required: true
   })
   @ArrayMinSize(1, { message: "At least one category ID is required" })
+  @IsInt({ each: true })
+  @Max(2_147_483_647, { each: true })
   categoriesIds: number[];
 }

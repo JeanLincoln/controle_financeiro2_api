@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { TransactionRepository } from "@domain/repositories/transaction.repository";
 
 export interface TransactionGraphDataPoint {
@@ -13,44 +13,32 @@ export interface TransactionGraphData {
 }
 
 export interface TransactionGraphFilters {
-  startDate: Date;
-  endDate: Date;
-}
-
-interface FormatDatesReturn {
-  formattedStartDate: Date;
-  formattedEndDate: Date;
+  startDate: string;
+  endDate: string;
 }
 
 @Injectable()
 export class TransactionGraphUseCase {
   constructor(private readonly transactionRepository: TransactionRepository) {}
 
-  private formatDates(startDate: Date, endDate: Date): FormatDatesReturn {
-    const convertedStartDate = new Date(startDate);
-    const convertedEndDate = new Date(endDate);
-    convertedEndDate.setHours(23, 59, 59);
-
-    return {
-      formattedStartDate: convertedStartDate,
-      formattedEndDate: convertedEndDate
-    };
-  }
-
   async execute(
     userId: number,
     filters: TransactionGraphFilters
   ): Promise<TransactionGraphData> {
     const { startDate, endDate } = filters;
-    const { formattedEndDate, formattedStartDate } = this.formatDates(
-      startDate,
-      endDate
-    );
+    if (startDate > endDate) {
+      throw new BadRequestException(
+        "A data inicial deve ser anterior ou igual à data final."
+      );
+    }
 
-    const graphData = await this.transactionRepository.getTransactionGraphData(
+    const endDateExclusive = new Date(endDate);
+    endDateExclusive.setUTCDate(endDateExclusive.getUTCDate() + 1);
+
+    const graphData = await this.transactionRepository.getTransactionGraphData({
       userId,
-      { startDate: formattedStartDate, endDate: formattedEndDate }
-    );
+      filters: { startDate: new Date(startDate), endDateExclusive }
+    });
 
     return {
       data: graphData

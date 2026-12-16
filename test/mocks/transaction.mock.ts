@@ -17,11 +17,6 @@ import {
   PAGINATION_TO_REPOSITORY_PARAMS_MOCK
 } from "./pagination.mock";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
-import {
-  BodyTransactionsAuthenticatedRequest,
-  ParamTransactionAuthenticatedRequest,
-  QueryTransactionAuthenticatedRequest
-} from "@use-cases/transaction/find-and-validate/find-and-validate.use-case";
 
 export const CREATE_OR_UPDATE_TRANSACTION_MOCK: CreateOrUpdateAllTransactionProps =
   {
@@ -107,46 +102,3 @@ export const USER_2_PAGINATED_TRANSACTIONS_MOCK: PaginatedResult<Transaction> =
     data: USER_2_TRANSACTIONS_MOCK,
     pagination: TRANSACTION_PAGINATION_META_MOCK
   };
-
-export const PARAM_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  params: {
-    transactionId: "1"
-  }
-} as ParamTransactionAuthenticatedRequest;
-
-export const QUERY_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    transactionsIds: USER_1_TRANSACTIONS_MOCK.map((transaction) =>
-      transaction.id.toString()
-    )
-  }
-} as QueryTransactionAuthenticatedRequest;
-
-export const BODY_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    transactionsIds: USER_1_TRANSACTIONS_MOCK.map(
-      (transaction) => transaction.id
-    )
-  }
-} as BodyTransactionsAuthenticatedRequest;
-
-export const NO_CONTENT_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK
-} as ParamTransactionAuthenticatedRequest;
-
-export const EMPTY_QUERY_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  query: {
-    transactionsIds: [] as string[]
-  }
-} as QueryTransactionAuthenticatedRequest;
-
-export const EMPTY_BODY_TRANSACTION_AUTHENTICATED_REQUEST_MOCK = {
-  user: USER_MOCK,
-  body: {
-    transactionsIds: [] as number[]
-  }
-} as BodyTransactionsAuthenticatedRequest;

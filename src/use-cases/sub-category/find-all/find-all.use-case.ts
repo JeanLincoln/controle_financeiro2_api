@@ -1,26 +1,31 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import { SubCategory } from "@domain/entities/sub-category.entity";
 import {
   SubCategoryFindAllToUseCase,
   SubCategoryRepository
 } from "@domain/repositories/sub-category.repository";
-import { Injectable } from "@nestjs/common";
+import { Injectable, InternalServerErrorException } from "@nestjs/common";
 import { PaginationUseCase } from "@use-cases/common/pagination/pagination.use-case";
 
 @Injectable()
 export class FindAllSubCategoryUseCase {
   constructor(
     private readonly subCategoryRepository: SubCategoryRepository,
-    private readonly exceptionAdapter: ExceptionsAdapter,
-    private readonly paginationUseCase: PaginationUseCase
+    private readonly paginationUseCase: PaginationUseCase,
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase
   ) {}
 
   async execute(
     userId: number,
     queryParams: SubCategoryFindAllToUseCase
-  ): Promise<PaginatedResult<SubCategory> | void> {
+  ): Promise<PaginatedResult<SubCategory>> {
     const { limit, page, sortBy, sortOrder, name, categoriesIds } = queryParams;
+
+    await this.findCategoryByIdUseCase.findAll({
+      userId,
+      categoriesIds
+    });
 
     const { paginationParams, repositoryParams, createPaginationResult } =
       await this.paginationUseCase.execute(page, limit);
@@ -41,7 +46,7 @@ export class FindAllSubCategoryUseCase {
 
       return createPaginationResult(subCategories, paginationParams, total);
     } catch {
-      return this.exceptionAdapter.internalServerError({
+      throw new InternalServerErrorException({
         message: "Something went wrong while fetching sub-categories"
       });
     }

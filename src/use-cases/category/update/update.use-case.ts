@@ -1,16 +1,16 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import {
   CategoryRepository,
   CreateOrUpdateAllCategoryProps
 } from "@domain/repositories/category.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
-import { Injectable } from "@nestjs/common";
+import { Injectable, NotFoundException } from "@nestjs/common";
 
 @Injectable()
 export class UpdateCategoryUseCase {
   constructor(
     private readonly categoryRepository: CategoryRepository,
-    private readonly exceptionsAdapter: ExceptionsAdapter,
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase,
     private readonly userRepository: UserRepository
   ) {}
 
@@ -22,24 +22,15 @@ export class UpdateCategoryUseCase {
     const userFound = await this.userRepository.findById(userId);
 
     if (!userFound) {
-      return this.exceptionsAdapter.notFound({
+      throw new NotFoundException({
         message: "User not found"
       });
     }
 
-    const categoryFound = await this.categoryRepository.findById(id);
-
-    if (!categoryFound) {
-      return this.exceptionsAdapter.notFound({
-        message: "Category not found"
-      });
-    }
-
-    if (categoryFound.user.id !== userId) {
-      return this.exceptionsAdapter.forbidden({
-        message: "You are not allowed to access this category"
-      });
-    }
+    await this.findCategoryByIdUseCase.execute({
+      userId,
+      categoryId: id
+    });
 
     return this.categoryRepository.update(id, userId, category);
   }

@@ -5,30 +5,6 @@ set -Eeuo pipefail
 # shellcheck source=ops/deploy/lib/common.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/common.sh"
 
-lock_deploy() {
-  local lock_file="$DEPLOY_ROOT/.deploy.lock"
-
-  command -v flock >/dev/null ||
-    fail "flock não está disponível."
-
-  is_root_controlled_directory "$DEPLOY_ROOT" ||
-    fail "Diretório de deploy possui permissões inseguras."
-
-  if [[ -e "$lock_file" || -L "$lock_file" ]]; then
-    is_regular_file "$lock_file" ||
-      fail "Arquivo de lock inválido."
-
-    is_owned_by_root "$lock_file" ||
-      fail "Arquivo de lock não pertence ao root."
-  fi
-
-  exec 8>"$lock_file" ||
-    fail "Não foi possível abrir o lock do deploy."
-
-  flock -n 8 ||
-    fail "Outro deploy está em andamento."
-}
-
 prepare_release() {
   local sha="$1"
   local script="$SCRIPT_DIR/prepare-release.sh"
@@ -98,23 +74,18 @@ run_migrations() {
   log "Migrations concluídas."
 }
 
-activate_published_release() {
+activate_published_release() (
   local sha="$1"
   local script="$SCRIPT_DIR/activate-release.sh"
 
-  is_regular_file "$script" ||
-    fail "Script de ativação não encontrado ou inválido."
+  is_root_controlled_file "$script" ||
+    fail "Script de ativação ausente ou inseguro."
 
-  is_owned_by_root "$script" ||
-    fail "Script de ativação não pertence ao root."
-
-  log "Ativando release ${sha:0:12}..."
-
-  /usr/bin/bash "$script" "$sha" ||
-    fail "Falha na ativação da release."
-
-  log "Ativação concluída."
-}
+  # The subshell inherits the open deploy lock and isolates the rollback traps.
+  # shellcheck source=ops/deploy/activate-release.sh
+  source "$script"
+  activate_with_deploy_lock "$DEPLOY_ROOT" "$sha"
+)
 
 ensure_published_release() {
   local sha="$1"
@@ -152,50 +123,30 @@ ensure_published_release() {
   log "Release existente validada. Reutilizando."
 }
 
-is_release_already_active() {
-  local sha="$1"
-  local release="$DEPLOY_ROOT/releases/$sha"
-  local current="$DEPLOY_ROOT/current"
-  local main_pid
-  local process_dir
+cleanup_after_deploy() (
+  case "${CF_DEPLOY_CLEANUP-0}" in
+    0)
+      log "Limpeza automática desabilitada."
+      exit 0
+      ;;
+    1)
+      log "Limpeza automática habilitada. Iniciando limpeza..."
+      ;;
+    *)
+      log "AVISO: CF_DEPLOY_CLEANUP inválido. Limpeza automática desabilitada."
+      exit 0
+      ;;
+  esac
 
-  validate_symlink "$current"
+  local script="$SCRIPT_DIR/cleanup-deploy.sh"
 
-  [[ "$(readlink -- "$current")" == "$release" ]] ||
-    return 1
+  is_root_controlled_file "$script" ||
+    fail "Script de limpeza ausente ou inseguro."
 
-  log "Release já apontada por current. Validando execução..."
-
-  systemctl is-active --quiet controle-financeiro-api.service ||
-    fail "Release já está em current, mas o serviço está inativo."
-
-  main_pid="$(
-    systemctl show controle-financeiro-api.service \
-      -p MainPID --value
-  )" || fail "Não foi possível consultar o PID da API."
-
-  [[ "$main_pid" =~ ^[1-9][0-9]*$ ]] ||
-    fail "PID principal da API é inválido."
-
-  process_dir="$(readlink -f -- "/proc/$main_pid/cwd")" ||
-    fail "Não foi possível identificar o diretório do processo."
-
-  [[ "$process_dir" == "$release" ]] ||
-    fail "Current aponta para a release, mas o Node executa outra versão."
-
-  curl --silent \
-    --show-error \
-    --fail \
-    --output /dev/null \
-    --connect-timeout 2 \
-    --max-time 5 \
-    http://127.0.0.1:3000/health ||
-    fail "Release já está ativa, mas não passou no health check."
-
-  log "Release ${sha:0:12} já está ativa e saudável."
-
-  return 0
-}
+  # shellcheck source=ops/deploy/cleanup-deploy.sh
+  source "$script"
+  cleanup_deploy "$DEPLOY_ROOT" /opt/controle-financeiro-api 0 "$DEPLOY_SHA"
+)
 
 main() {
   local DEPLOY_SHA="${1:-}"
@@ -209,21 +160,29 @@ main() {
     cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P
   )" || fail "Não foi possível identificar o diretório dos scripts."
 
-  lock_deploy
+  lock_deploy "$DEPLOY_ROOT" 0
 
   log "Iniciando deploy da release ${DEPLOY_SHA:0:12}..."
 
   ensure_published_release "$DEPLOY_SHA"
-  
-  if is_release_already_active "$DEPLOY_SHA"; then
-    log "Deploy já concluído anteriormente."
-    return 0
-  fi
-  
-  run_migrations "$DEPLOY_SHA"
-  activate_published_release "$DEPLOY_SHA"
+  validate_symlink "$DEPLOY_ROOT/current"
 
-  log "Deploy da release ${DEPLOY_SHA:0:12} concluído."
+  if [[ "$(readlink -- "$DEPLOY_ROOT/current")" == "$DEPLOY_ROOT/releases/$DEPLOY_SHA" ]]; then
+    require_running_release "$DEPLOY_ROOT" "$DEPLOY_ROOT/releases/$DEPLOY_SHA"
+    log "Deploy já concluído anteriormente."
+  else
+    run_migrations "$DEPLOY_SHA"
+    activate_published_release "$DEPLOY_SHA"
+    log "Deploy da release ${DEPLOY_SHA:0:12} concluído."
+  fi
+
+  # Capture the exit status without disabling errexit inside the cleanup subshell.
+  local cleanup_status=0
+  cleanup_after_deploy &
+  wait "$!" || cleanup_status=$?
+  if (( cleanup_status != 0 )); then
+    log "AVISO: limpeza falhou (status $cleanup_status). Deploy permanece concluído."
+  fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

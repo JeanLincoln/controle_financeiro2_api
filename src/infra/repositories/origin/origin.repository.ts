@@ -12,7 +12,7 @@ import { Repository } from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
 import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
 import { TransactionType } from "@domain/entities/transaction.entity";
-import { getLastAndCurrentDates } from "src/utils/time/get-last-and-current-dates";
+import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 
 export class TypeOrmOriginRepository implements OriginRepository {
   constructor(

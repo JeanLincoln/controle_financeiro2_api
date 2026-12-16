@@ -1,8 +1,7 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { UpdateCategoryUseCase } from "./update.use-case";
-import { ExceptionsAdapterStub } from "@test/stubs/adapters/exceptions.stub";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
 import {
@@ -11,30 +10,26 @@ import {
   USER_2_CATEGORIES_MOCK
 } from "@test/mocks/category.mock";
 import { USER_MOCK } from "@test/mocks/user.mock";
-describe("UpdateCategoryUseCase", () => {
-  let sut: UpdateCategoryUseCase;
-  let categoryRepository: CategoryRepository;
-  let userRepository: UserRepository;
-  let exceptionsAdapter: ExceptionsAdapter;
 
-  beforeEach(() => {
-    categoryRepository = new CategoryRepositoryStub();
-    userRepository = new UserRepositoryStub();
-    exceptionsAdapter = new ExceptionsAdapterStub();
-    sut = new UpdateCategoryUseCase(
+describe("UpdateCategoryUseCase", () => {
+  function setupTest() {
+    const categoryRepository: CategoryRepository = new CategoryRepositoryStub();
+    const userRepository: UserRepository = new UserRepositoryStub();
+    const sut = new UpdateCategoryUseCase(
       categoryRepository,
-      exceptionsAdapter,
+      new FindCategoryByIdUseCase(categoryRepository),
       userRepository
     );
-  });
+
+    return { sut, categoryRepository, userRepository };
+  }
 
   it("should be able to update a category", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest
-      .spyOn(categoryRepository, "findById")
-      .mockResolvedValue(USER_1_CATEGORIES_MOCK[0]);
+      .spyOn(categoryRepository, "findByIds")
+      .mockResolvedValue([USER_1_CATEGORIES_MOCK[0]]);
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
-    jest.spyOn(exceptionsAdapter, "notFound");
-    jest.spyOn(exceptionsAdapter, "forbidden");
 
     const result = await sut.execute(
       USER_MOCK.id,
@@ -44,117 +39,96 @@ describe("UpdateCategoryUseCase", () => {
 
     testUtils.resultExpectations(result, undefined);
 
-    testUtils.notCalledExpectations([
-      exceptionsAdapter.notFound,
-      exceptionsAdapter.forbidden
-    ]);
-
     testUtils.timesCalledExpectations({
-      mockFunction: categoryRepository.findById,
-      calledWith: { id: USER_1_CATEGORIES_MOCK[0].id },
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_1_CATEGORIES_MOCK[0].id]],
       times: 1
     });
 
     testUtils.timesCalledExpectations({
       mockFunction: userRepository.findById,
-      calledWith: { id: USER_MOCK.id },
+      calledWith: [USER_MOCK.id],
       times: 1
     });
   });
 
   it("should not be able to update a category that does not exist", async () => {
-    jest.spyOn(categoryRepository, "findById").mockResolvedValue(null);
+    const { sut, categoryRepository, userRepository } = setupTest();
+    jest.spyOn(categoryRepository, "findByIds").mockResolvedValue([]);
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
-    jest.spyOn(exceptionsAdapter, "notFound");
-    jest.spyOn(exceptionsAdapter, "forbidden");
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_1_CATEGORIES_MOCK[0].id,
-      CREATE_OR_UPDATE_CATEGORY_MOCK
-    );
-
-    testUtils.resultExpectations(result, undefined);
-
-    testUtils.notCalledExpectations([exceptionsAdapter.forbidden]);
+    await expect(
+      sut.execute(
+        USER_MOCK.id,
+        USER_1_CATEGORIES_MOCK[0].id,
+        CREATE_OR_UPDATE_CATEGORY_MOCK
+      )
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { message: "Some categories were not found, please try again" }
+    });
 
     testUtils.timesCalledExpectations({
       mockFunction: userRepository.findById,
-      calledWith: { id: USER_MOCK.id },
+      calledWith: [USER_MOCK.id],
       times: 1
     });
 
     testUtils.timesCalledExpectations({
-      mockFunction: categoryRepository.findById,
-      calledWith: { id: USER_1_CATEGORIES_MOCK[0].id },
-      times: 1
-    });
-
-    testUtils.timesCalledExpectations({
-      mockFunction: exceptionsAdapter.notFound,
-      calledWith: [{ message: "Category not found" }],
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_1_CATEGORIES_MOCK[0].id]],
       times: 1
     });
   });
 
   it("should not be able to update another user's category", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest
-      .spyOn(categoryRepository, "findById")
-      .mockResolvedValue(USER_2_CATEGORIES_MOCK[0]);
+      .spyOn(categoryRepository, "findByIds")
+      .mockResolvedValue([USER_2_CATEGORIES_MOCK[0]]);
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
-    jest.spyOn(exceptionsAdapter, "notFound");
-    jest.spyOn(exceptionsAdapter, "forbidden");
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_2_CATEGORIES_MOCK[0].id,
-      CREATE_OR_UPDATE_CATEGORY_MOCK
-    );
-
-    testUtils.resultExpectations(result, undefined);
-
-    testUtils.notCalledExpectations([exceptionsAdapter.notFound]);
+    await expect(
+      sut.execute(
+        USER_MOCK.id,
+        USER_2_CATEGORIES_MOCK[0].id,
+        CREATE_OR_UPDATE_CATEGORY_MOCK
+      )
+    ).rejects.toMatchObject({
+      status: 403,
+      response: {
+        message: "You are not allowed to access one or more of these categories"
+      }
+    });
 
     testUtils.timesCalledExpectations({
       mockFunction: userRepository.findById,
-      calledWith: { id: USER_MOCK.id },
+      calledWith: [USER_MOCK.id],
       times: 1
     });
 
     testUtils.timesCalledExpectations({
-      mockFunction: categoryRepository.findById,
-      calledWith: { id: USER_2_CATEGORIES_MOCK[0].id },
-      times: 1
-    });
-
-    testUtils.timesCalledExpectations({
-      mockFunction: exceptionsAdapter.forbidden,
-      calledWith: [{ message: "You are not allowed to access this category" }],
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_2_CATEGORIES_MOCK[0].id]],
       times: 1
     });
   });
 
   it("should not be able to update a category if user does not exist", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest.spyOn(userRepository, "findById").mockResolvedValue(null);
-    jest.spyOn(categoryRepository, "findById");
-    jest.spyOn(exceptionsAdapter, "notFound");
-    jest.spyOn(exceptionsAdapter, "forbidden");
+    jest.spyOn(categoryRepository, "findByIds");
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_1_CATEGORIES_MOCK[0].id,
-      CREATE_OR_UPDATE_CATEGORY_MOCK
-    );
-
-    testUtils.resultExpectations(result, undefined);
-    testUtils.notCalledExpectations([
-      exceptionsAdapter.forbidden,
-      categoryRepository.findById
-    ]);
-    testUtils.timesCalledExpectations({
-      mockFunction: exceptionsAdapter.notFound,
-      calledWith: [{ message: "User not found" }],
-      times: 1
+    await expect(
+      sut.execute(
+        USER_MOCK.id,
+        USER_1_CATEGORIES_MOCK[0].id,
+        CREATE_OR_UPDATE_CATEGORY_MOCK
+      )
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { message: "User not found" }
     });
+    testUtils.notCalledExpectations([categoryRepository.findByIds]);
   });
 });

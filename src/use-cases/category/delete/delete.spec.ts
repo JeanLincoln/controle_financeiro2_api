@@ -1,7 +1,6 @@
-import { ExceptionsAdapter } from "@domain/adapters/exceptions.adapter";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
-import { ExceptionsAdapterStub } from "@test/stubs/adapters/exceptions.stub";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
 import { DeleteCategoryUseCase } from "./delete.use-case";
@@ -10,30 +9,25 @@ import {
   USER_1_CATEGORIES_MOCK,
   USER_2_CATEGORIES_MOCK
 } from "@test/mocks/category.mock";
-describe("DeleteCategoryUseCase", () => {
-  let sut: DeleteCategoryUseCase;
-  let categoryRepository: CategoryRepository;
-  let userRepository: UserRepository;
-  let exceptionsAdapter: ExceptionsAdapter;
 
-  beforeEach(() => {
-    categoryRepository = new CategoryRepositoryStub();
-    userRepository = new UserRepositoryStub();
-    exceptionsAdapter = new ExceptionsAdapterStub();
-    sut = new DeleteCategoryUseCase(
+describe("DeleteCategoryUseCase", () => {
+  function setupTest() {
+    const categoryRepository: CategoryRepository = new CategoryRepositoryStub();
+    const userRepository: UserRepository = new UserRepositoryStub();
+    const sut = new DeleteCategoryUseCase(
       categoryRepository,
       userRepository,
-      exceptionsAdapter
+      new FindCategoryByIdUseCase(categoryRepository)
     );
 
-    jest.spyOn(exceptionsAdapter, "notFound");
-    jest.spyOn(exceptionsAdapter, "forbidden");
-  });
+    return { sut, categoryRepository, userRepository };
+  }
 
   it("should be able to delete a category", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest
-      .spyOn(categoryRepository, "findById")
-      .mockResolvedValue(USER_1_CATEGORIES_MOCK[0]);
+      .spyOn(categoryRepository, "findByIds")
+      .mockResolvedValue([USER_1_CATEGORIES_MOCK[0]]);
     jest.spyOn(categoryRepository, "delete");
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
 
@@ -43,10 +37,7 @@ describe("DeleteCategoryUseCase", () => {
     );
 
     testUtils.resultExpectations(result, undefined);
-    testUtils.notCalledExpectations([
-      exceptionsAdapter.notFound,
-      exceptionsAdapter.forbidden
-    ]);
+
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findById,
@@ -54,8 +45,8 @@ describe("DeleteCategoryUseCase", () => {
     });
     testUtils.timesCalledExpectations({
       times: 1,
-      mockFunction: categoryRepository.findById,
-      calledWith: [USER_1_CATEGORIES_MOCK[0].id]
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_1_CATEGORIES_MOCK[0].id]]
     });
     testUtils.timesCalledExpectations({
       times: 1,
@@ -65,20 +56,18 @@ describe("DeleteCategoryUseCase", () => {
   });
 
   it("should not be able to delete a category that does not exist", async () => {
-    jest.spyOn(categoryRepository, "findById").mockResolvedValue(null);
+    const { sut, categoryRepository, userRepository } = setupTest();
+    jest.spyOn(categoryRepository, "findByIds").mockResolvedValue([]);
     jest.spyOn(categoryRepository, "delete");
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_1_CATEGORIES_MOCK[0].id
-    );
-
-    testUtils.resultExpectations(result, undefined);
-    testUtils.notCalledExpectations([
-      exceptionsAdapter.forbidden,
-      categoryRepository.delete
-    ]);
+    await expect(
+      sut.execute(USER_MOCK.id, USER_1_CATEGORIES_MOCK[0].id)
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { message: "Some categories were not found, please try again" }
+    });
+    testUtils.notCalledExpectations([categoryRepository.delete]);
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findById,
@@ -86,33 +75,28 @@ describe("DeleteCategoryUseCase", () => {
     });
     testUtils.timesCalledExpectations({
       times: 1,
-      mockFunction: categoryRepository.findById,
-      calledWith: [USER_1_CATEGORIES_MOCK[0].id]
-    });
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionsAdapter.notFound,
-      calledWith: [{ message: "Category not found" }]
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_1_CATEGORIES_MOCK[0].id]]
     });
   });
 
   it("should not be able to delete a category of another user", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest
-      .spyOn(categoryRepository, "findById")
-      .mockResolvedValue(USER_2_CATEGORIES_MOCK[0]);
+      .spyOn(categoryRepository, "findByIds")
+      .mockResolvedValue([USER_2_CATEGORIES_MOCK[0]]);
     jest.spyOn(categoryRepository, "delete");
     jest.spyOn(userRepository, "findById").mockResolvedValue(USER_MOCK);
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_2_CATEGORIES_MOCK[0].id
-    );
-
-    testUtils.resultExpectations(result, undefined);
-    testUtils.notCalledExpectations([
-      exceptionsAdapter.notFound,
-      categoryRepository.delete
-    ]);
+    await expect(
+      sut.execute(USER_MOCK.id, USER_2_CATEGORIES_MOCK[0].id)
+    ).rejects.toMatchObject({
+      status: 403,
+      response: {
+        message: "You are not allowed to access one or more of these categories"
+      }
+    });
+    testUtils.notCalledExpectations([categoryRepository.delete]);
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findById,
@@ -120,36 +104,26 @@ describe("DeleteCategoryUseCase", () => {
     });
     testUtils.timesCalledExpectations({
       times: 1,
-      mockFunction: categoryRepository.findById,
-      calledWith: [USER_2_CATEGORIES_MOCK[0].id]
-    });
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionsAdapter.forbidden,
-      calledWith: [{ message: "You are not allowed to delete this category" }]
+      mockFunction: categoryRepository.findByIds,
+      calledWith: [[USER_2_CATEGORIES_MOCK[0].id]]
     });
   });
 
   it("should not be able to delete category when user does not exist", async () => {
+    const { sut, categoryRepository, userRepository } = setupTest();
     jest.spyOn(userRepository, "findById").mockResolvedValue(null);
-    jest.spyOn(categoryRepository, "findById");
+    jest.spyOn(categoryRepository, "findByIds");
     jest.spyOn(categoryRepository, "delete");
 
-    const result = await sut.execute(
-      USER_MOCK.id,
-      USER_1_CATEGORIES_MOCK[0].id
-    );
-
-    testUtils.resultExpectations(result, undefined);
+    await expect(
+      sut.execute(USER_MOCK.id, USER_1_CATEGORIES_MOCK[0].id)
+    ).rejects.toMatchObject({
+      status: 404,
+      response: { message: "User not found" }
+    });
     testUtils.notCalledExpectations([
-      exceptionsAdapter.forbidden,
-      categoryRepository.findById,
+      categoryRepository.findByIds,
       categoryRepository.delete
     ]);
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: exceptionsAdapter.notFound,
-      calledWith: [{ message: "User not found" }]
-    });
   });
 });

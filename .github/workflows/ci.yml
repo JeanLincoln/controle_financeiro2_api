@@ -26,11 +26,25 @@ jobs:
 
       - name: Validate deploy scripts
         run: |
-          bash -n ops/deploy/deploy.sh
-          bash -n ops/deploy/activate-release.sh
-          bash -n ops/deploy/prepare-release.sh
-          bash -n ops/deploy/publish-release.sh
-          bash -n ops/deploy/lib/common.sh
+          for script in ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh ops/deploy/tests/*.bash; do
+            bash -n "$script"
+          done
+          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
+          shellcheck -x ops/deploy/*.sh ops/deploy/lib/*.sh ops/deploy/tests/*.sh ops/deploy/tests/*.bash
+
+      - name: Test deploy scripts
+        run: |
+          sudo useradd --system --no-create-home controle-deploy
+          sudo useradd --system --no-create-home controle-api
+          sudo bash ops/deploy/tests/common.sh
+          sudo bash ops/deploy/tests/prepare-release.sh
+          sudo bash ops/deploy/tests/publish-release.sh
+          sudo bash ops/deploy/tests/activate-release.sh
+          sudo bash ops/deploy/tests/deploy.sh
+          sudo bash ops/deploy/tests/cleanup-deploy.sh
+
+      - name: Test SSM workflow step
+        run: bash .github/tests/ssm-deploy.sh
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -55,7 +69,7 @@ jobs:
 
       - name: Upload backend build
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: backend-dist-${{ github.sha }}
           path: dist/
@@ -110,7 +124,7 @@ jobs:
 
     steps:
       - name: Download approved backend build
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: backend-dist-${{ github.sha }}
           path: dist
@@ -176,42 +190,89 @@ jobs:
         env:
           INSTANCE_ID: ${{ secrets.AWS_INSTANCE_ID }}
           DEPLOY_SHA: ${{ github.sha }}
+          CF_DEPLOY_CLEANUP: ${{ vars.CF_DEPLOY_CLEANUP }}
         run: |
           set -euo pipefail
 
-          echo "Enviando deploy do commit ${DEPLOY_SHA:0:12} para a EC2..."
+          cleanup=0
+          case "${CF_DEPLOY_CLEANUP-}" in
+            1) cleanup=1 ;;
+            0|'') ;;
+            *) echo "::warning::CF_DEPLOY_CLEANUP inválido. Limpeza automática desabilitada." ;;
+          esac
 
-          COMMAND_ID=$(
+          printf '===== DEPLOY =====\nCommit: %s\n' "$DEPLOY_SHA"
+
+          if ! COMMAND_ID=$(
             aws ssm send-command \
               --instance-ids "$INSTANCE_ID" \
               --document-name "AWS-RunShellScript" \
               --comment "Deploy backend ${DEPLOY_SHA:0:12}" \
-              --parameters "commands=[\"/usr/bin/bash /usr/local/lib/controle-financeiro-deploy/deploy.sh $DEPLOY_SHA\"]" \
+              --parameters "commands=[\"CF_DEPLOY_CLEANUP=$cleanup /usr/bin/bash /usr/local/lib/controle-financeiro-deploy/deploy.sh $DEPLOY_SHA\"]" \
               --query 'Command.CommandId' \
               --output text
-          )
+          ) || [[ -z "$COMMAND_ID" || "$COMMAND_ID" == None ]]; then
+            printf '\n===== RESUMO =====\nDeploy falhou: não foi possível obter o ID do comando SSM.\n'
+            exit 1
+          fi
 
           echo "SSM Command ID: $COMMAND_ID"
           echo "Aguardando conclusão do deploy..."
 
-          if aws ssm wait command-executed \
+          wait_rc=0
+          aws ssm wait command-executed \
             --command-id "$COMMAND_ID" \
-            --instance-id "$INSTANCE_ID"
-          then
-            aws ssm get-command-invocation \
-              --command-id "$COMMAND_ID" \
-              --instance-id "$INSTANCE_ID" \
-              --query '{Status:Status,ResponseCode:ResponseCode,Output:StandardOutputContent}' \
-              --output json
-          else
-            echo "Deploy falhou."
+            --instance-id "$INSTANCE_ID" || wait_rc=$?
 
-            aws ssm get-command-invocation \
-              --command-id "$COMMAND_ID" \
-              --instance-id "$INSTANCE_ID" \
-              --query '{Status:Status,ResponseCode:ResponseCode,Output:StandardOutputContent,Error:StandardErrorContent}' \
-              --output json \
-              || true
+          get_rc=0
+          invocation=$(aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$INSTANCE_ID" \
+            --output json) || get_rc=$?
 
+          if ! result=$(jq -ces 'select(length == 1) | .[0] | objects' <<< "$invocation" 2>/dev/null); then
+            printf '\n===== RESUMO =====\nDeploy falhou: resposta SSM indisponível ou inválida (consulta: %s, espera: %s).\n' "$get_rc" "$wait_rc"
             exit 1
           fi
+
+          jq -r '
+            def texto: if type == "string" then . else "" end;
+            # O runner reconhece a sintaxe antiga ##[ mesmo no meio da linha.
+            def seguro:
+              gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "?") | gsub("##\\["; "## [");
+            def linhas:
+              gsub("\r\n"; "\n")
+              | split("\n")
+              | if last == "" then .[:-1] else . end
+              | .[] | "| " + seguro;
+            "",
+            "===== LOG DO DEPLOY (stdout) =====",
+            (.StandardOutputContent | texto | if length == 0 then "(sem saída)" else linhas end),
+            (.StandardErrorContent | texto | select(length > 0) | "", "===== LOG DO DEPLOY (stderr) =====", linhas),
+            "",
+            "===== RESULTADO =====",
+            "Status: \(.Status | texto | seguro)",
+            "Detalhes: \(.StatusDetails | texto | seguro)",
+            "Response code: \(.ResponseCode | numbers // "indisponível")"
+          ' <<< "$result"
+
+          printf '\n===== RESUMO =====\n'
+          if (( get_rc != 0 )); then
+            printf 'Deploy falhou: consulta ao SSM retornou código %s.\n' "$get_rc"
+          elif ! jq -e '
+            (.Status | strings | length > 0) and
+            (.StatusDetails | strings | length > 0) and
+            (.ResponseCode | numbers | . == floor) and
+            (.StandardOutputContent | type == "string") and
+            (.StandardErrorContent | type == "string")
+          ' <<< "$result" >/dev/null; then
+            echo "Deploy falhou: resposta SSM incompleta."
+          elif (( wait_rc != 0 )); then
+            printf 'Deploy falhou: espera pelo SSM retornou código %s.\n' "$wait_rc"
+          elif jq -e '.Status == "Success" and .ResponseCode == 0' <<< "$result" >/dev/null; then
+            echo "Deploy concluído com sucesso."
+            exit 0
+          else
+            echo "Deploy falhou: status ou código remoto indica falha."
+          fi
+          exit 1

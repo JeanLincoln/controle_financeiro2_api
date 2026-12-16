@@ -1,23 +1,24 @@
 import { ApiProperty } from "@nestjs/swagger";
-import { Transform, Type } from "class-transformer";
-import { IsDate } from "class-validator";
+import { IsISO8601, Matches } from "class-validator";
+
+const CALENDAR_DAY_FORMAT = /^\d{4}-\d{2}-\d{2}$/;
 
 export class TransactionGraphQueryDto {
   @ApiProperty({
-    description: "Start date for the graph data",
+    description: "First calendar day in UTC, inclusive",
+    format: "date",
     example: "2025-01-01"
   })
-  @Transform(({ value }) => new Date(value))
-  @IsDate()
-  @Type(() => Date)
-  startDate: Date;
+  @Matches(CALENDAR_DAY_FORMAT)
+  @IsISO8601({ strict: true })
+  startDate: string;
 
   @ApiProperty({
-    description: "End date for the graph data",
+    description: "Last calendar day in UTC, inclusive",
+    format: "date",
     example: "2025-01-31"
   })
-  @Transform(({ value }) => new Date(value))
-  @IsDate()
-  @Type(() => Date)
-  endDate: Date;
+  @Matches(CALENDAR_DAY_FORMAT)
+  @IsISO8601({ strict: true })
+  endDate: string;
 }

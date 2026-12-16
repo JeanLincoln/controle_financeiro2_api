@@ -1,3 +1,4 @@
+import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
 import { OriginRepository } from "@domain/repositories/origin.repository";
 import { UpdateOriginUseCase } from "./update.use-case";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
@@ -7,15 +8,19 @@ import {
 } from "@test/mocks/origin.mock";
 
 describe("UpdateOriginUseCase", () => {
-  let sut: UpdateOriginUseCase;
-  let originRepository: OriginRepository;
+  function setupTest() {
+    const originRepository: OriginRepository = new OriginRepositoryStub();
+    jest.spyOn(originRepository, "findById").mockResolvedValue(ORIGIN_MOCK);
+    const sut = new UpdateOriginUseCase(
+      originRepository,
+      new FindOriginByIdUseCase(originRepository)
+    );
 
-  beforeEach(() => {
-    originRepository = new OriginRepositoryStub();
-    sut = new UpdateOriginUseCase(originRepository);
-  });
+    return { sut, originRepository };
+  }
 
   it("should update an origin", async () => {
+    const { sut, originRepository } = setupTest();
     jest.spyOn(originRepository, "update");
 
     const result = await sut.execute(

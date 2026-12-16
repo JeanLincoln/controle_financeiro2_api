@@ -65,6 +65,8 @@ main(){
 
   validate_sha "$DEPLOY_SHA"
 
+  lock_staging "$STAGING_DIR"
+
   RELEASE_DIR="$STAGING_DIR/$DEPLOY_SHA"
 
   log "Preparando release ${DEPLOY_SHA:0:12}"

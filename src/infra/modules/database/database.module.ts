@@ -1,3 +1,4 @@
+import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import { Module } from "@nestjs/common";
 import { TypeOrmUserRepository } from "../../repositories/user/user.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
@@ -18,7 +19,14 @@ import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/tr
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([User, Category, SubCategory, Origin, Transaction])
+    TypeOrmModule.forFeature([
+      User,
+      Category,
+      SubCategory,
+      Origin,
+      Transaction,
+      TransactionInstallmentGroup
+    ])
   ],
   providers: [
     {
