@@ -5,6 +5,7 @@ import { DataSource } from "typeorm";
 import * as request from "supertest";
 import { ConfigModule } from "@nestjs/config";
 import { BcryptCryptographyAdapter } from "@infra/integrations/cryptography/cryptography.integration";
+import { TransactionType } from "@domain/entities/transaction.entity";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { OriginRepository } from "@domain/repositories/origin.repository";
 import { SubCategoryRepository } from "@domain/repositories/sub-category.repository";
@@ -21,11 +22,20 @@ import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.stub";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
-import { USER_MOCK } from "@test/mocks/user.mock";
-import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
-import { USER_1_SUB_CATEGORIES_MOCK } from "@test/mocks/sub-category.mock";
-import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
-import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
+import { USER_MOCK, USER_MOCK_2 } from "@test/mocks/user.mock";
+import {
+  USER_1_CATEGORIES_MOCK,
+  USER_2_CATEGORIES_MOCK
+} from "@test/mocks/category.mock";
+import {
+  USER_1_SUB_CATEGORIES_MOCK,
+  USER_2_SUB_CATEGORIES_MOCK
+} from "@test/mocks/sub-category.mock";
+import { ORIGIN_MOCK, ORIGIN_MOCK_2 } from "@test/mocks/origin.mock";
+import {
+  USER_1_TRANSACTIONS_MOCK,
+  USER_2_TRANSACTIONS_MOCK
+} from "@test/mocks/transaction.mock";
 
 const appearance = {
   name: "Supermercado",
@@ -47,6 +57,16 @@ describe("API routes", () => {
   const category = USER_1_CATEGORIES_MOCK[0];
   const subCategory = USER_1_SUB_CATEGORIES_MOCK[0];
   const transaction = USER_1_TRANSACTIONS_MOCK[0];
+  const otherTransaction = USER_2_TRANSACTIONS_MOCK[0];
+  const otherCategory = USER_2_CATEGORIES_MOCK[0];
+  const otherSubCategory = USER_2_SUB_CATEGORIES_MOCK[0];
+  const idempotencyKey = "ae1e46b1-f118-465d-b348-26f223d92cc5";
+  const transactionPath = `/transaction/${transaction.id}`;
+  const transactionRelations = {
+    origin: ORIGIN_MOCK,
+    categories: [category],
+    subCategories: [subCategory]
+  };
   const transactionInput = {
     name: "Compra",
     amount: 20,
@@ -56,27 +76,63 @@ describe("API routes", () => {
     categoriesIds: [category.id],
     subCategoriesIds: [subCategory.id]
   };
+  const transactionData = {
+    name: transactionInput.name,
+    amount: transactionInput.amount,
+    type: TransactionType.EXPENSE,
+    transactionDate: new Date("2025-01-31")
+  };
 
   async function setup() {
-    const categories = new CategoryRepositoryStub();
-    const origins = new OriginRepositoryStub();
-    const subCategories = new SubCategoryRepositoryStub();
-    const transactions = new TransactionRepositoryStub();
+    const categories: CategoryRepository = new CategoryRepositoryStub();
+    const origins: OriginRepository = new OriginRepositoryStub();
+    const subCategories: SubCategoryRepository =
+      new SubCategoryRepositoryStub();
+    const transactions: TransactionRepository = new TransactionRepositoryStub();
     const users: UserRepository = new UserRepositoryStub();
-    jest.spyOn(categories, "findByIds").mockResolvedValue([category]);
-    jest.spyOn(origins, "findById").mockResolvedValue(ORIGIN_MOCK);
+    jest
+      .spyOn(categories, "findByIds")
+      .mockImplementation(async (ids) =>
+        [category, otherCategory].filter(({ id }) => ids.includes(id))
+      );
+    jest
+      .spyOn(origins, "findById")
+      .mockImplementation(
+        async (id) =>
+          [ORIGIN_MOCK, ORIGIN_MOCK_2].find((origin) => origin.id === id) ??
+          null
+      );
     jest.spyOn(origins, "hasTransactions").mockResolvedValue(false);
-    jest.spyOn(subCategories, "findByIds").mockResolvedValue([subCategory]);
-    jest.spyOn(transactions, "findById").mockResolvedValue(transaction);
+    jest
+      .spyOn(subCategories, "findByIds")
+      .mockImplementation(async (ids) =>
+        [subCategory, otherSubCategory].filter(({ id }) => ids.includes(id))
+      );
+    jest
+      .spyOn(transactions, "findById")
+      .mockImplementation(
+        async ({ transactionId }) =>
+          [transaction, otherTransaction].find(
+            ({ id }) => id === transactionId
+          ) ?? null
+      );
     jest.spyOn(users, "findById").mockResolvedValue(USER_MOCK);
     jest.spyOn(users, "findByEmail").mockResolvedValue(null);
     const passwordHash = await new BcryptCryptographyAdapter().hash(
       user.password
     );
-    jest.spyOn(users, "findUserWithAllProps").mockResolvedValue({
-      ...USER_MOCK,
-      password: passwordHash
-    });
+    const registeredUsers = [
+      { ...USER_MOCK, email: user.email, password: passwordHash },
+      { ...USER_MOCK_2, password: passwordHash }
+    ];
+    jest
+      .spyOn(users, "findUserWithAllProps")
+      .mockImplementation(
+        async ({ id, email }) =>
+          registeredUsers.find((account) =>
+            id === undefined ? account.email === email : account.id === id
+          ) ?? null
+      );
     const database = {
       query: jest.fn().mockResolvedValue([{ "?column?": 1 }])
     };
@@ -120,13 +176,21 @@ describe("API routes", () => {
     application.useGlobalPipes(createHttpValidationPipe());
     SwaggerConfig.config(application);
     await application.init();
-    return { application, database, transactions };
+    return {
+      application,
+      database,
+      transactions,
+      categories,
+      subCategories,
+      origins
+    };
   }
 
   const context: {
     app?: INestApplication;
     fixtures?: Awaited<ReturnType<typeof setup>>;
     cookie?: string;
+    otherCookie?: string;
   } = {};
 
   beforeAll(async () => {
@@ -148,6 +212,20 @@ describe("API routes", () => {
       token
     );
     expect(exp - iat).toBe(172800);
+
+    const otherLogin = await request(context.app.getHttpServer())
+      .post("/auth/login")
+      .send({ email: USER_MOCK_2.email, password: user.password })
+      .expect(200);
+    expect(otherLogin.body.id).toBe(USER_MOCK_2.id);
+    const [otherAuthorization] = otherLogin.headers[
+      "set-cookie"
+    ] as unknown as string[];
+    context.otherCookie = otherAuthorization.split(";")[0];
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
   });
 
   afterAll(async () => {
@@ -247,18 +325,21 @@ describe("API routes", () => {
     }
   );
 
-  it("forwards a validated installment creation to persistence", async () => {
+  it("accepts cent-sized installments and rejects a total below one cent per installment", async () => {
     const client = request(context.app!.getHttpServer());
     const create = jest.spyOn(
       context.fixtures!.transactions,
       "createInstallments"
     );
-    const idempotencyKey = "ae1e46b1-f118-465d-b348-26f223d92cc5";
-
     await client
       .post("/transaction")
       .set("Cookie", context.cookie!)
-      .send({ ...transactionInput, idempotencyKey, installments: { count: 2 } })
+      .send({
+        ...transactionInput,
+        amount: 0.02,
+        idempotencyKey,
+        installments: { count: 2 }
+      })
       .expect(201, { groupId: 1, installmentsCount: 2 });
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -266,17 +347,259 @@ describe("API routes", () => {
         request: expect.objectContaining({ key: idempotencyKey }),
         schedule: [
           {
-            amount: 10,
+            amount: 0.01,
             transactionDate: new Date("2025-01-31"),
             installmentNumber: 1
           },
           {
-            amount: 10,
+            amount: 0.01,
             transactionDate: new Date("2025-02-28"),
             installmentNumber: 2
           }
         ]
       })
+    );
+    await client
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({
+        ...transactionInput,
+        amount: 0.01,
+        idempotencyKey,
+        installments: { count: 2 }
+      })
+      .expect(400);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates an ordinary expense with the authenticated owner and selected catalogs", async () => {
+    const create = jest.spyOn(context.fixtures!.transactions, "create");
+
+    await request(context.app!.getHttpServer())
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({ ...transactionInput, idempotencyKey })
+      .expect(201, "");
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({
+      userId: USER_MOCK.id,
+      relations: transactionRelations,
+      request: expect.objectContaining({ key: idempotencyKey }),
+      data: transactionData
+    });
+  });
+
+  it("reads, edits and deletes an expense owned by the authenticated user", async () => {
+    const client = request(context.app!.getHttpServer());
+    const update = jest.spyOn(context.fixtures!.transactions, "update");
+    const remove = jest.spyOn(context.fixtures!.transactions, "delete");
+    const detail = await client
+      .get(transactionPath)
+      .set("Cookie", context.cookie!)
+      .expect(200);
+    expect(detail.body).toMatchObject({
+      id: transaction.id,
+      userId: USER_MOCK.id,
+      amount: transaction.amount
+    });
+    await client
+      .put(transactionPath)
+      .set("Cookie", context.cookie!)
+      .send({ ...transactionInput, amount: 20.35 })
+      .expect(200);
+    expect(update).toHaveBeenCalledWith({
+      userId: USER_MOCK.id,
+      transaction,
+      relations: transactionRelations,
+      data: { ...transactionData, amount: 20.35 }
+    });
+
+    await client
+      .delete(transactionPath)
+      .set("Cookie", context.cookie!)
+      .expect(204);
+    expect(remove).toHaveBeenCalledWith({ transaction });
+  });
+
+  it.each(["get", "put", "delete"] as const)(
+    "denies %s on another owner's expense without writing",
+    async (method) => {
+      const { transactions } = context.fixtures!;
+      const update = jest.spyOn(transactions, "update");
+      const remove = jest.spyOn(transactions, "delete");
+      const client = request(context.app!.getHttpServer());
+      const call = client[method](transactionPath).set(
+        "Cookie",
+        context.otherCookie!
+      );
+      if (method === "put") call.send(transactionInput);
+
+      await call.expect(403, {
+        message:
+          "You are not allowed to access one or more of these transactions"
+      });
+      expect(update).not.toHaveBeenCalled();
+      expect(remove).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    ["origin", { originId: ORIGIN_MOCK_2.id }],
+    ["category", { categoriesIds: [otherCategory.id] }],
+    ["subcategory", { subCategoriesIds: [otherSubCategory.id] }]
+  ] as const)(
+    "rejects another owner's %s before writing",
+    async (_, relation) => {
+      const client = request(context.app!.getHttpServer());
+      const { transactions } = context.fixtures!;
+      const create = jest.spyOn(transactions, "create");
+      const update = jest.spyOn(transactions, "update");
+      const body = { ...transactionInput, ...relation };
+
+      await client
+        .post("/transaction")
+        .set("Cookie", context.cookie!)
+        .send({ ...body, idempotencyKey })
+        .expect(403);
+      await client
+        .put(transactionPath)
+        .set("Cookie", context.cookie!)
+        .send(body)
+        .expect(403);
+
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("passes owner-scoped filters and pagination from the list request", async () => {
+    const { transactions } = context.fixtures!;
+    const findAll = jest
+      .spyOn(transactions, "findAll")
+      .mockResolvedValueOnce({ data: [transaction], total: 3 });
+    const query = {
+      originId: ORIGIN_MOCK.id,
+      categoriesIds: [category.id],
+      subCategoriesIds: [subCategory.id],
+      transactionDate: "2025-01-31",
+      limit: 1,
+      page: 2,
+      sortBy: "name",
+      sortOrder: "ASC"
+    };
+    const client = request(context.app!.getHttpServer());
+
+    const page = await client
+      .get("/transaction")
+      .set("Cookie", context.cookie!)
+      .query(query)
+      .expect(200);
+    expect(page.body).toMatchObject({
+      data: [{ id: transaction.id, userId: USER_MOCK.id }],
+      pagination: {
+        page: 2,
+        limit: 1,
+        total: 3,
+        totalPages: 3,
+        from: 2,
+        to: 2,
+        hasNext: true,
+        hasPrevious: true
+      }
+    });
+    expect(findAll).toHaveBeenCalledWith({
+      userId: USER_MOCK.id,
+      queryParams: expect.objectContaining({
+        originId: query.originId,
+        categoriesIds: query.categoriesIds,
+        subCategoriesIds: query.subCategoriesIds,
+        transactionDate: new Date("2025-01-31"),
+        skip: 1,
+        take: 1,
+        sortBy: "name",
+        sortOrder: "ASC"
+      })
+    });
+
+    await client
+      .get("/transaction")
+      .set("Cookie", context.otherCookie!)
+      .query(query)
+      .expect(403);
+    expect(findAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the current session for private balance and rankings", async () => {
+    const { transactions, categories, subCategories, origins } =
+      context.fixtures!;
+    const balance = jest.spyOn(transactions, "getCurrentBalance");
+    const transactionRanking = jest.spyOn(
+      transactions,
+      "getCurrentMonthTopFiveTransactions"
+    );
+    const categoryRanking = jest.spyOn(
+      categories,
+      "getCurrentMonthTopFiveCategories"
+    );
+    const subCategoryRanking = jest.spyOn(
+      subCategories,
+      "getCurrentMonthTopFiveSubCategories"
+    );
+    const originRanking = jest.spyOn(origins, "getCurrentMonthTopFiveOrigins");
+    const emptyMonth = {
+      expensesInCents: 0,
+      incomesInCents: 0,
+      transactionCount: 0
+    };
+    balance.mockResolvedValueOnce({
+      lastMonth: emptyMonth,
+      currentMonth: {
+        expensesInCents: 2050,
+        incomesInCents: 5030,
+        transactionCount: 2
+      }
+    });
+    const client = request(context.app!.getHttpServer());
+    const result = await client
+      .get("/dashboard/balance")
+      .set("Cookie", context.otherCookie!)
+      .expect(200);
+    expect(result.body.currentMonth).toEqual({
+      totalExpenses: 20.5,
+      totalIncomes: 50.3,
+      totalBalance: 29.8,
+      totalTransactions: 2
+    });
+    expect(balance).toHaveBeenCalledWith({ userId: USER_MOCK_2.id });
+
+    for (const ranking of [
+      "transaction",
+      "category",
+      "sub-category",
+      "origin"
+    ]) {
+      await client
+        .get(`/dashboard/${ranking}-ranking`)
+        .set("Cookie", context.otherCookie!)
+        .query({ type: TransactionType.EXPENSE })
+        .expect(200);
+    }
+    expect(transactionRanking).toHaveBeenCalledWith({
+      userId: USER_MOCK_2.id,
+      type: TransactionType.EXPENSE
+    });
+    expect(categoryRanking).toHaveBeenCalledWith(
+      USER_MOCK_2.id,
+      TransactionType.EXPENSE
+    );
+    expect(subCategoryRanking).toHaveBeenCalledWith(
+      USER_MOCK_2.id,
+      TransactionType.EXPENSE
+    );
+    expect(originRanking).toHaveBeenCalledWith(
+      USER_MOCK_2.id,
+      TransactionType.EXPENSE
     );
   });
 });

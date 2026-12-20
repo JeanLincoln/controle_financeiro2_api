@@ -208,6 +208,41 @@ describe("TypeOrmTransactionRepository", () => {
       }
     );
 
+    it("returns the original installment response without saving another schedule", async () => {
+      const { repository, manager } = setup();
+      const response = { groupId: 17, installmentsCount: 2 };
+      manager.query
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { ...receipt, operation: "installments", response_body: response }
+        ]);
+
+      await expect(
+        repository.createInstallments({
+          ...input,
+          schedule: [
+            {
+              amount: 5,
+              transactionDate: new Date("2025-01-31"),
+              installmentNumber: 1
+            },
+            {
+              amount: 5,
+              transactionDate: new Date("2025-02-28"),
+              installmentNumber: 2
+            }
+          ]
+        })
+      ).resolves.toEqual(response);
+
+      expect(manager.query).toHaveBeenLastCalledWith(
+        expect.stringContaining("WHERE user_id = $1 AND request_key = $2"),
+        [input.userId, input.request.key.toLowerCase()]
+      );
+      expect(manager.query).toHaveBeenCalledTimes(2);
+      expect(manager.save).not.toHaveBeenCalled();
+    });
+
     it("asks for confirmation before persisting a duplicate with a new key", async () => {
       const { repository, manager } = setup();
       manager.query
