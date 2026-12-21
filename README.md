@@ -57,6 +57,24 @@ $ pnpm run test:e2e
 $ pnpm run test:cov
 ```
 
+### Testes com PostgreSQL descartável
+
+Execute `pnpm test:postgres` com `initdb`, `pg_ctl` e `createdb` da
+mesma instalação no `PATH`. A instalação precisa incluir a extensão
+`unaccent`. A versão de referência do Compose é PostgreSQL 13.
+
+O comando cria uma instância nova em `/tmp`, sem listener TCP, e usa um
+socket Unix privado. O teste confirma o banco e o diretório dessa instância
+antes de aplicar as migrations. O fluxo ignora o `.env` da API e dispensa o
+Compose e seus volumes. Ao terminar, o comando encerra a instância e remove
+apenas o diretório que criou. Se o encerramento falhar, preserva o diretório
+e informa o caminho.
+
+A suíte imprime a versão efetiva do servidor e verifica o histórico de
+migrations desde vazio, as consultas com dois titulares, as constraints,
+o rollback de uma gravação parcial e o reenvio concorrente. Ela complementa
+`pnpm test:ci`, que pode ser executado sem PostgreSQL.
+
 ## Deployment
 
 A API usa GitHub Actions, S3 e SSM para deploy na EC2. Consulte o [runbook de deploy e retenção](ops/deploy/README.md).
