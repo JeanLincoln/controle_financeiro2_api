@@ -4,21 +4,21 @@ import {
 } from "@domain/entities/common/pagination.entity";
 import { User } from "../entities/user.entity";
 
-export type UserWithoutRelations = Omit<
+export type BaseCreateOrUpdateUserProps = Pick<
   User,
-  "transactions" | "origins" | "categories"
+  "firstName" | "lastName" | "email" | "password" | "birthDate"
 >;
 
-export type BaseCreateOrUpdateUserProps = Omit<
-  UserWithoutRelations,
-  "id" | "createdAt" | "updatedAt"
+export type UserWithoutPassword = Pick<
+  User,
+  | "id"
+  | "firstName"
+  | "lastName"
+  | "email"
+  | "birthDate"
+  | "createdAt"
+  | "updatedAt"
 >;
-
-export type UpdateUserProps = BaseCreateOrUpdateUserProps & {
-  password?: string;
-};
-
-export type UserWithoutPassword = Omit<UserWithoutRelations, "password">;
 
 export type UserWithAllPropsParams =
   | { id: number; email?: string }
@@ -27,13 +27,13 @@ export type UserWithAllPropsParams =
 export abstract class UserRepository {
   abstract findAll(
     paginationParams: RepositoryPaginationParams
-  ): Promise<RepositoryToPaginationReturn<User>>;
-  abstract findById(id: number): Promise<User | null>;
-  abstract findByEmail(email: string): Promise<User | null>;
+  ): Promise<RepositoryToPaginationReturn<UserWithoutPassword>>;
+  abstract findById(id: number): Promise<UserWithoutPassword | null>;
+  abstract findByEmail(email: string): Promise<UserWithoutPassword | null>;
   abstract findUserWithAllProps(
     params: UserWithAllPropsParams
   ): Promise<User | null>;
   abstract create(user: BaseCreateOrUpdateUserProps): Promise<void>;
-  abstract update(id: number, user: UpdateUserProps): Promise<void>;
+  abstract update(id: number, user: BaseCreateOrUpdateUserProps): Promise<void>;
   abstract delete(id: number): Promise<void>;
 }

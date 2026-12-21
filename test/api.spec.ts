@@ -182,7 +182,8 @@ describe("API routes", () => {
       transactions,
       categories,
       subCategories,
-      origins
+      origins,
+      users
     };
   }
 
@@ -266,11 +267,79 @@ describe("API routes", () => {
 
   it("registers a user and clears the authorization cookie on logout", async () => {
     const client = request(context.app!.getHttpServer());
+    const create = jest.spyOn(context.fixtures!.users, "create");
     const registration = await client.post("/users").send(user).expect(201);
     expect(registration.body.id).toBe(USER_MOCK.id);
+    expect(registration.body).not.toHaveProperty("password");
+    expect(registration.headers["set-cookie"]?.[0]).toMatch(/^Authorization=/);
+    expect(create).toHaveBeenCalledWith({
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      password: expect.any(String),
+      birthDate: new Date(user.birthDate)
+    });
+    expect(create.mock.calls[0][0].password).not.toBe(user.password);
     const logout = await client.post("/auth/logout").expect(200);
     expect(logout.headers["set-cookie"]?.[0]).toMatch(/^Authorization=;/);
   });
+
+  it.each([null, undefined])(
+    "updates the authenticated profile with birthDate %s",
+    async (birthDate) => {
+      const update = jest.spyOn(context.fixtures!.users, "update");
+      const profile = { ...user, firstName: "Beatriz", birthDate };
+
+      await request(context.app!.getHttpServer())
+        .put("/users")
+        .set("Cookie", context.otherCookie!)
+        .send(profile)
+        .expect(200, "");
+
+      expect(update).toHaveBeenCalledWith(USER_MOCK_2.id, {
+        firstName: profile.firstName,
+        lastName: profile.lastName,
+        email: profile.email,
+        password: expect.any(String),
+        birthDate
+      });
+      expect(update.mock.calls[0][1].password).not.toBe(profile.password);
+    }
+  );
+
+  it.each([
+    ["id", USER_MOCK_2.id],
+    ["roles", ["PLATFORM_ADMIN"]],
+    ["friendCode", "test-code"],
+    ["preferences", { theme: "dark" }]
+  ] as const)(
+    "rejects %s in registration and profile writes",
+    async (field, value) => {
+      const client = request(context.app!.getHttpServer());
+      const { users } = context.fixtures!;
+      const create = jest.spyOn(users, "create");
+      const update = jest.spyOn(users, "update");
+      const body = { ...user, [field]: value };
+
+      const registration = await client.post("/users").send(body).expect(400);
+      expect(registration.body.message).toContain(
+        `property ${field} should not exist`
+      );
+      expect(registration.headers["set-cookie"]).toBeUndefined();
+
+      const profile = await client
+        .put("/users")
+        .set("Cookie", context.cookie!)
+        .send(body)
+        .expect(400);
+      expect(profile.body.message).toContain(
+        `property ${field} should not exist`
+      );
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+      expect(users.findByEmail).not.toHaveBeenCalled();
+    }
+  );
 
   const dateRange = "startDate=2025-01-01&endDate=2025-01-31";
   const sort = "sortBy=name&sortOrder=ASC";
@@ -300,7 +369,6 @@ describe("API routes", () => {
     ["delete", `/sub-categories/${category.id}/${subCategory.id}`, 204],
     ["get", "/users?page=1&limit=10", 200],
     ["get", `/users/${USER_MOCK.id}`, 200],
-    ["put", "/users", 200, { ...user, birthDate: null }],
     ["delete", "/users", 204],
     ["get", "/dashboard/balance", 200],
     ["get", "/dashboard/category-ranking?type=EXPENSE", 200],

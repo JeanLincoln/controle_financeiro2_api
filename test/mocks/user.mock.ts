@@ -3,8 +3,10 @@ import {
   PaginatedResult
 } from "@domain/entities/common/pagination.entity";
 import { User } from "@domain/entities/user.entity";
-import { BaseCreateOrUpdateUserProps } from "@domain/repositories/user.repository";
-import { UserWithoutRelations } from "@infra/repositories/common/selects/user/user.selects";
+import {
+  BaseCreateOrUpdateUserProps,
+  UserWithoutPassword
+} from "@domain/repositories/user.repository";
 
 export const CREATE_OR_UPDATE_USER_PARAMS_MOCK: BaseCreateOrUpdateUserProps = {
   firstName: "John",
@@ -28,7 +30,7 @@ export const USERS_MOCK: User[] = Array.from({ length: 10 }, (_, index) => ({
   categories: []
 }));
 
-export const BASE_USER_MOCK: UserWithoutRelations = {
+export const BASE_USER_MOCK: UserWithoutPassword = {
   id: USERS_MOCK[0].id,
   firstName: USERS_MOCK[0].firstName,
   lastName: USERS_MOCK[0].lastName,

@@ -29,10 +29,12 @@ describe("UpdateUserUseCase", () => {
     jest.spyOn(cryptographyAdapter, "compare").mockResolvedValue(false);
     jest.spyOn(userRepository, "update");
 
-    const result = await sut.execute(USER_MOCK, {
+    const input = {
       ...CREATE_OR_UPDATE_USER_PARAMS_MOCK,
-      password: "newPassword"
-    });
+      password: "newPassword",
+      id: USER_MOCK.id + 1
+    };
+    const result = await sut.execute(USER_MOCK, input);
 
     testUtils.resultExpectations(result, undefined);
     testUtils.timesCalledExpectations({

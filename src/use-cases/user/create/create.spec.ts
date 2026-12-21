@@ -44,10 +44,8 @@ describe("CreateUserUseCase", () => {
 
     const RESPONSE_MOCK = generateResponseMock();
 
-    const result = await sut.execute(
-      CREATE_OR_UPDATE_USER_PARAMS_MOCK,
-      RESPONSE_MOCK
-    );
+    const input = { ...CREATE_OR_UPDATE_USER_PARAMS_MOCK, id: USER_MOCK.id };
+    const result = await sut.execute(input, RESPONSE_MOCK);
 
     testUtils.resultExpectations(result, BASE_USER_MOCK);
     testUtils.timesCalledExpectations({

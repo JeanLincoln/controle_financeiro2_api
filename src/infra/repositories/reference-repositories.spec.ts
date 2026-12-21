@@ -326,9 +326,27 @@ describe("TypeOrmUserRepository", () => {
     await expect(sut.findByEmail(USER_MOCK.email)).resolves.toBe(USER_MOCK);
     await expect(sut.findUserWithAllProps({ email: "" })).resolves.toBeNull();
     expect(orm.findOne).toHaveBeenCalledTimes(2);
+    const profileFields = {
+      id: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      birthDate: true,
+      createdAt: true,
+      updatedAt: true
+    };
+    expect(orm.findAndCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: profileFields
+      })
+    );
     expect(orm.findOne).toHaveBeenNthCalledWith(1, {
       where: { id: userId },
-      select: expect.not.objectContaining({ password: true })
+      select: profileFields
+    });
+    expect(orm.findOne).toHaveBeenNthCalledWith(2, {
+      where: { email: USER_MOCK.email },
+      select: profileFields
     });
 
     await expect(sut.findUserWithAllProps({ id: userId })).resolves.toBe(
@@ -349,19 +367,18 @@ describe("TypeOrmUserRepository", () => {
     const { repository, orm } = setup<User>({ entity: USER_MOCK });
     const sut = new TypeOrmUserRepository(repository);
     const data = CREATE_OR_UPDATE_USER_PARAMS_MOCK;
-    await sut.create(data);
-    expect(orm.save).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ...data,
-        createdAt: expect.any(Date),
-        updatedAt: expect.any(Date)
-      })
-    );
-    await sut.update(userId, data);
-    expect(orm.update).toHaveBeenCalledWith(
-      userId,
-      expect.objectContaining({ ...data, updatedAt: expect.any(Date) })
-    );
+    const input = { ...data, id: userId + 1, roles: ["PLATFORM_ADMIN"] };
+    await sut.create(input);
+    expect(orm.save).toHaveBeenCalledWith({
+      ...data,
+      createdAt: expect.any(Date),
+      updatedAt: expect.any(Date)
+    });
+    await sut.update(userId, input);
+    expect(orm.update).toHaveBeenCalledWith(userId, {
+      ...data,
+      updatedAt: expect.any(Date)
+    });
     await sut.delete(userId);
     expect(orm.delete).toHaveBeenCalledWith(userId);
   });

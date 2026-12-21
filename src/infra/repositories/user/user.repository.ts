@@ -2,7 +2,8 @@ import { User } from "@domain/entities/user.entity";
 import {
   BaseCreateOrUpdateUserProps,
   UserRepository,
-  UserWithAllPropsParams
+  UserWithAllPropsParams,
+  UserWithoutPassword
 } from "@domain/repositories/user.repository";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
@@ -21,7 +22,9 @@ export class TypeOrmUserRepository implements UserRepository {
   async findAll({
     skip,
     take
-  }: RepositoryPaginationParams): Promise<RepositoryToPaginationReturn<User>> {
+  }: RepositoryPaginationParams): Promise<
+    RepositoryToPaginationReturn<UserWithoutPassword>
+  > {
     const [users, total] = await this.userRepository.findAndCount({
       select: USER_WITHOUT_PASSWORD_SELECT,
       skip,
@@ -34,14 +37,14 @@ export class TypeOrmUserRepository implements UserRepository {
     };
   }
 
-  async findById(id: number): Promise<User | null> {
+  async findById(id: number): Promise<UserWithoutPassword | null> {
     return this.userRepository.findOne({
       where: { id },
       select: USER_WITHOUT_PASSWORD_SELECT
     });
   }
 
-  async findByEmail(email: string): Promise<User | null> {
+  async findByEmail(email: string): Promise<UserWithoutPassword | null> {
     return this.userRepository.findOne({
       where: { email },
       select: USER_WITHOUT_PASSWORD_SELECT
@@ -59,16 +62,42 @@ export class TypeOrmUserRepository implements UserRepository {
     });
   }
 
-  async create(user: BaseCreateOrUpdateUserProps): Promise<void> {
+  async create({
+    firstName,
+    lastName,
+    email,
+    password,
+    birthDate
+  }: BaseCreateOrUpdateUserProps): Promise<void> {
     await this.userRepository.save({
-      ...user,
+      firstName,
+      lastName,
+      email,
+      password,
+      birthDate,
       createdAt: new Date(),
       updatedAt: new Date()
     });
   }
 
-  async update(id: number, user: BaseCreateOrUpdateUserProps): Promise<void> {
-    await this.userRepository.update(id, { ...user, updatedAt: new Date() });
+  async update(
+    id: number,
+    {
+      firstName,
+      lastName,
+      email,
+      password,
+      birthDate
+    }: BaseCreateOrUpdateUserProps
+  ): Promise<void> {
+    await this.userRepository.update(id, {
+      firstName,
+      lastName,
+      email,
+      password,
+      birthDate,
+      updatedAt: new Date()
+    });
   }
 
   async delete(id: number): Promise<void> {

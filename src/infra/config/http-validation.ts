@@ -8,8 +8,16 @@ const validationOptions: ValidationPipeOptions = {
 export const createHttpValidationPipe = () =>
   new ValidationPipe(validationOptions);
 
-export const transactionBodyValidationPipe = new ValidationPipe({
+const strictBodyValidationOptions: ValidationPipeOptions = {
   ...validationOptions,
   whitelist: true,
   forbidNonWhitelisted: true
-});
+};
+
+export const transactionBodyValidationPipe = new ValidationPipe(
+  strictBodyValidationOptions
+);
+
+export const userBodyValidationPipe = new ValidationPipe(
+  strictBodyValidationOptions
+);

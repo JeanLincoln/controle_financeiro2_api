@@ -15,7 +15,8 @@ import {
 import { CreateUserUseCase } from "@use-cases/user/create/create.use-case";
 import { CreateUserDto } from "./dto/create.dto";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
-import { ApiCookieAuth, ApiTags } from "@nestjs/swagger";
+import { userBodyValidationPipe } from "@infra/config/http-validation";
+import { ApiBadRequestResponse, ApiCookieAuth, ApiTags } from "@nestjs/swagger";
 import { UpdateUserDto } from "./dto/update.dto";
 import { UpdateUserUseCase } from "@use-cases/user/update/update.use-case";
 import { FindByIdUserUseCase } from "@use-cases/user/find-by-id/find-by-id.use-case";
@@ -40,9 +41,10 @@ export class UserController {
   ) {}
 
   @Post()
+  @ApiBadRequestResponse({ description: "Invalid data or unknown fields." })
   async create(
     @Res({ passthrough: true }) Res: Response,
-    @Body() createUserDto: CreateUserDto
+    @Body(userBodyValidationPipe) createUserDto: CreateUserDto
   ) {
     return this.createUserUseCase.execute(createUserDto, Res);
   }
@@ -69,9 +71,10 @@ export class UserController {
   @ApiCookieAuth()
   @UseGuards(AuthGuard)
   @Put()
+  @ApiBadRequestResponse({ description: "Invalid data or unknown fields." })
   async update(
     @Req() req: AuthenticatedRequest,
-    @Body() updateUserDto: UpdateUserDto
+    @Body(userBodyValidationPipe) updateUserDto: UpdateUserDto
   ) {
     return this.updateUserUseCase.execute(req.user, updateUserDto);
   }

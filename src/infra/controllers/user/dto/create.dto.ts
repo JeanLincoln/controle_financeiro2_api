@@ -39,11 +39,12 @@ export class CreateUserDto {
     description: "User's birth date Format: YYYY-MM-DD",
     example: "1995-11-22",
     required: false,
+    nullable: true,
     type: String,
     format: "date"
   })
   @Transform(({ value }) => (value ? new Date(value) : value))
   @IsDate()
   @IsOptional()
-  birthDate?: Date;
+  birthDate?: Date | null;
 }

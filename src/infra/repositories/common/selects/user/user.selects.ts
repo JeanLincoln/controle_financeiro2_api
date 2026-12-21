@@ -1,9 +1,7 @@
 import { UserWithoutPassword } from "@domain/repositories/user.repository";
 
-export type UserWithoutRelations = UserWithoutPassword;
-
 export const USER_WITHOUT_PASSWORD_SELECT: Record<
-  keyof UserWithoutRelations,
+  keyof UserWithoutPassword,
   boolean
 > = {
   id: true,

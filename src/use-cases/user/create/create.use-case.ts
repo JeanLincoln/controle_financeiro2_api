@@ -17,10 +17,16 @@ export class CreateUserUseCase {
   ) {}
 
   async execute(
-    user: BaseCreateOrUpdateUserProps,
+    {
+      firstName,
+      lastName,
+      email,
+      password,
+      birthDate
+    }: BaseCreateOrUpdateUserProps,
     response: Response
   ): Promise<UserWithoutPassword> {
-    const userAlreadyExists = await this.userRepository.findByEmail(user.email);
+    const userAlreadyExists = await this.userRepository.findByEmail(email);
 
     if (userAlreadyExists) {
       throw new BadRequestException({
@@ -28,13 +34,16 @@ export class CreateUserUseCase {
       });
     }
 
-    const hashedPassword = await this.cryptographyAdapter.hash(user.password);
+    const hashedPassword = await this.cryptographyAdapter.hash(password);
 
     await this.userRepository.create({
-      ...user,
-      password: hashedPassword
+      firstName,
+      lastName,
+      email,
+      password: hashedPassword,
+      birthDate
     });
 
-    return await this.loginUseCase.execute(user.email, user.password, response);
+    return await this.loginUseCase.execute(email, password, response);
   }
 }
