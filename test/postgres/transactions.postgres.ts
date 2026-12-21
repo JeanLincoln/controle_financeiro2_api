@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { DataSource } from "typeorm";
+import { PlatformPermission } from "@domain/entities/platform-permission";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { Origin } from "@domain/entities/origin.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
@@ -16,6 +17,7 @@ import {
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
+import { TypeOrmUserRepository } from "@infra/repositories/user/user.repository";
 import { installmentSchedule } from "@utils/transaction/installment-schedule";
 import {
   migrationsDirectory,
@@ -52,6 +54,15 @@ async function createPurchaseFixture({
     },
     request: { key: randomUUID(), payloadHash: "purchase-fixture" },
     schedule: installmentSchedule({ total: amount, count: 2, firstDate })
+  };
+}
+
+function registrationFixture() {
+  return {
+    firstName: "Conta",
+    lastName: "De Teste",
+    email: `registration-${randomUUID()}@example.test`,
+    password: "fixture"
   };
 }
 
@@ -297,9 +308,77 @@ describe("application schema on PostgreSQL", () => {
     });
   });
 
-  it("filters private installments and lists only the owner's rows", async () => {
+  it("registers only the basic platform role and reflects grant changes on the next read", async () => {
+    const users = new TypeOrmUserRepository(dataSource.getRepository(User));
+    const input = registrationFixture();
+    await users.createWithPlatformUserRole(input);
+
+    const { id: userId } = await dataSource
+      .getRepository(User)
+      .findOneByOrFail({ email: input.email });
+    await expect(
+      dataSource.query(
+        `SELECT roles.code, user_roles.scope
+       FROM user_roles JOIN roles ON roles.id = user_roles.role_id
+       WHERE user_roles.user_id = $1`,
+        [userId]
+      )
+    ).resolves.toEqual([{ code: "PLATFORM_USER", scope: "PLATFORM" }]);
+
+    const permissions = [
+      PlatformPermission.READ_OWN_PROFILE,
+      PlatformPermission.UPDATE_OWN_PROFILE
+    ];
+    await expect(users.findPlatformPermissions({ userId })).resolves.toEqual(
+      permissions
+    );
+    await dataSource.query(
+      `INSERT INTO user_roles (user_id, role_id)
+       SELECT $1, id FROM roles WHERE code = 'PLATFORM_ADMIN'`,
+      [userId]
+    );
+    await expect(users.findPlatformPermissions({ userId })).resolves.toEqual(
+      permissions
+    );
+    await dataSource.query("DELETE FROM user_roles WHERE user_id = $1", [
+      userId
+    ]);
+    await expect(users.findPlatformPermissions({ userId })).resolves.toEqual(
+      []
+    );
+  });
+
+  it("rolls back the new user if assigning its role fails", async () => {
+    const runner = dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      await runner.query(
+        "ALTER TABLE user_roles ADD CONSTRAINT c02c_test_no_grants CHECK (false) NOT VALID"
+      );
+      const users = new TypeOrmUserRepository(
+        runner.manager.getRepository(User)
+      );
+      const input = registrationFixture();
+      await expect(
+        users.createWithPlatformUserRole(input)
+      ).rejects.toMatchObject({
+        driverError: { code: "23514", constraint: "c02c_test_no_grants" }
+      });
+      await expect(users.findByEmail(input.email)).resolves.toBeNull();
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+  it("filters private installments by owner even when the other user is a platform administrator", async () => {
     const owner = await createPurchaseFixture({ dataSource });
     const other = await createPurchaseFixture({ dataSource });
+    await dataSource.query(
+      `INSERT INTO user_roles (user_id, role_id)
+       SELECT $1, id FROM roles WHERE code = 'PLATFORM_ADMIN'`,
+      [other.userId]
+    );
     const { groupId } = await repository.createInstallments(owner);
     await repository.createInstallments(other);
 

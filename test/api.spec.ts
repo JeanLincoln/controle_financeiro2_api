@@ -5,6 +5,7 @@ import { DataSource } from "typeorm";
 import * as request from "supertest";
 import { ConfigModule } from "@nestjs/config";
 import { BcryptCryptographyAdapter } from "@infra/integrations/cryptography/cryptography.integration";
+import { PlatformPermission } from "@domain/entities/platform-permission";
 import { TransactionType } from "@domain/entities/transaction.entity";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { OriginRepository } from "@domain/repositories/origin.repository";
@@ -22,7 +23,7 @@ import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.stub";
 import { UserRepositoryStub } from "@test/stubs/repositories/user.stub";
-import { USER_MOCK, USER_MOCK_2 } from "@test/mocks/user.mock";
+import { BASE_USER_MOCK, USER_MOCK, USER_MOCK_2 } from "@test/mocks/user.mock";
 import {
   USER_1_CATEGORIES_MOCK,
   USER_2_CATEGORIES_MOCK
@@ -50,6 +51,10 @@ const user = {
   password: "Example123!",
   birthDate: "1995-01-01"
 };
+const profilePermissions = [
+  PlatformPermission.READ_OWN_PROFILE,
+  PlatformPermission.UPDATE_OWN_PROFILE
+];
 
 class TestDatabaseModule {}
 
@@ -116,8 +121,11 @@ describe("API routes", () => {
             ({ id }) => id === transactionId
           ) ?? null
       );
-    jest.spyOn(users, "findById").mockResolvedValue(USER_MOCK);
+    jest.spyOn(users, "findById").mockResolvedValue(BASE_USER_MOCK);
     jest.spyOn(users, "findByEmail").mockResolvedValue(null);
+    jest
+      .spyOn(users, "findPlatformPermissions")
+      .mockResolvedValue(profilePermissions);
     const passwordHash = await new BcryptCryptographyAdapter().hash(
       user.password
     );
@@ -205,6 +213,7 @@ describe("API routes", () => {
     expect(authorization).toContain("HttpOnly");
     expect(authorization).toContain("Max-Age=172800");
     expect(login.body).not.toHaveProperty("password");
+    expect(login.body.permissions).toEqual(profilePermissions);
     context.cookie = authorization.split(";")[0];
     const token = decodeURIComponent(
       context.cookie.slice("Authorization=".length)
@@ -243,6 +252,8 @@ describe("API routes", () => {
     await client.get("/health").expect(503, { status: "error" });
     const doc = await client.get("/api-json").expect(200);
     expect(doc.body.paths["/transaction"].post).toBeDefined();
+    expect(doc.body.paths["/auth/me"].get).toBeDefined();
+    expect(doc.body.paths["/users"].get).toBeUndefined();
   });
 
   it("returns the established errors for absent and invalid authentication", async () => {
@@ -267,10 +278,14 @@ describe("API routes", () => {
 
   it("registers a user and clears the authorization cookie on logout", async () => {
     const client = request(context.app!.getHttpServer());
-    const create = jest.spyOn(context.fixtures!.users, "create");
+    const create = jest.spyOn(
+      context.fixtures!.users,
+      "createWithPlatformUserRole"
+    );
     const registration = await client.post("/users").send(user).expect(201);
     expect(registration.body.id).toBe(USER_MOCK.id);
     expect(registration.body).not.toHaveProperty("password");
+    expect(registration.body.permissions).toEqual(profilePermissions);
     expect(registration.headers["set-cookie"]?.[0]).toMatch(/^Authorization=/);
     expect(create).toHaveBeenCalledWith({
       firstName: user.firstName,
@@ -282,6 +297,76 @@ describe("API routes", () => {
     expect(create.mock.calls[0][0].password).not.toBe(user.password);
     const logout = await client.post("/auth/logout").expect(200);
     expect(logout.headers["set-cookie"]?.[0]).toMatch(/^Authorization=;/);
+  });
+
+  it("loads the current session from the authenticated actor with a fresh permission read", async () => {
+    const client = request(context.app!.getHttpServer());
+    await client.get("/auth/me").expect(401);
+    const response = await client
+      .get("/auth/me")
+      .set("Cookie", context.otherCookie!)
+      .expect("Cache-Control", "no-store")
+      .expect(200);
+
+    expect(response.body).toMatchObject({
+      id: USER_MOCK_2.id,
+      email: USER_MOCK_2.email,
+      permissions: profilePermissions
+    });
+    expect(response.body).not.toHaveProperty("password");
+    expect(
+      context.fixtures!.users.findPlatformPermissions
+    ).toHaveBeenCalledWith({ userId: USER_MOCK_2.id });
+  });
+
+  it("allows the owner's profile and blocks other accounts without looking them up", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { users } = context.fixtures!;
+    const own = await client
+      .get(`/users/${USER_MOCK.id}`)
+      .set("Cookie", context.cookie!)
+      .expect(200);
+    expect(own.body.id).toBe(USER_MOCK.id);
+    expect(own.body).not.toHaveProperty("password");
+    const findProfile = jest.spyOn(users, "findById");
+    findProfile.mockClear();
+
+    await client
+      .get(`/users/${USER_MOCK.id}`)
+      .set("Cookie", context.otherCookie!)
+      .expect(403);
+    await client
+      .get("/users/999999")
+      .set("Cookie", context.otherCookie!)
+      .expect(403);
+    await client
+      .get("/users?page=1&limit=10")
+      .set("Cookie", context.otherCookie!)
+      .expect(404);
+    expect(findProfile).not.toHaveBeenCalled();
+  });
+
+  it("enforces revoked permissions with the same valid cookie", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { users } = context.fixtures!;
+    const lookup = jest.spyOn(users, "findPlatformPermissions");
+    const cookie = context.cookie!;
+    const profile = `/users/${USER_MOCK.id}`;
+
+    await client.get("/auth/me").set("Cookie", cookie).expect(200);
+
+    lookup.mockResolvedValueOnce([PlatformPermission.READ_OWN_PROFILE]);
+    await client.put("/users").set("Cookie", cookie).send(user).expect(403);
+    expect(jest.spyOn(users, "update")).not.toHaveBeenCalled();
+
+    lookup.mockResolvedValueOnce([]);
+    await client.get(profile).set("Cookie", cookie).expect(403);
+
+    lookup.mockResolvedValueOnce([]);
+    await client.get("/auth/me").set("Cookie", cookie).expect(200, {
+      id: USER_MOCK.id,
+      permissions: []
+    });
   });
 
   it.each([null, undefined])(
@@ -317,7 +402,7 @@ describe("API routes", () => {
     async (field, value) => {
       const client = request(context.app!.getHttpServer());
       const { users } = context.fixtures!;
-      const create = jest.spyOn(users, "create");
+      const create = jest.spyOn(users, "createWithPlatformUserRole");
       const update = jest.spyOn(users, "update");
       const body = { ...user, [field]: value };
 
@@ -367,8 +452,6 @@ describe("API routes", () => {
       appearance
     ],
     ["delete", `/sub-categories/${category.id}/${subCategory.id}`, 204],
-    ["get", "/users?page=1&limit=10", 200],
-    ["get", `/users/${USER_MOCK.id}`, 200],
     ["delete", "/users", 204],
     ["get", "/dashboard/balance", 200],
     ["get", "/dashboard/category-ranking?type=EXPENSE", 200],

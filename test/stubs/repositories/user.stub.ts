@@ -1,14 +1,13 @@
-import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
 import { User } from "@domain/entities/user.entity";
 import { UserRepository } from "@domain/repositories/user.repository";
 
 export class UserRepositoryStub implements UserRepository {
-  async create(): Promise<void> {
+  async createWithPlatformUserRole(): Promise<void> {
     return Promise.resolve();
   }
 
-  async findAll(): Promise<RepositoryToPaginationReturn<User>> {
-    return Promise.resolve({ data: [], total: 0 });
+  async findPlatformPermissions(): Promise<string[]> {
+    return [];
   }
 
   async findById(): Promise<User> {

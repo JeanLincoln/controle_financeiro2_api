@@ -5,22 +5,19 @@ import { FindByEmailUserUseCase } from "@use-cases/user/find-by-email/find-by-em
 import { FindByIdUserUseCase } from "@use-cases/user/find-by-id/find-by-id.use-case";
 import { UpdateUserUseCase } from "@use-cases/user/update/update.use-case";
 import { DeleteUserUseCase } from "@use-cases/user/delete/delete.use-case";
-import { FindAllUserUseCase } from "@use-cases/user/find-all/find-all.use-case";
 import { CryptographyModule } from "../cryptography/cryptography.module";
 import { UserController } from "@infra/controllers/user/user.controller";
 import { AuthModule } from "../auth/auth.module";
-import { PaginationModule } from "../pagination/pagination.module";
 
 @Module({
-  imports: [DatabaseModule, CryptographyModule, AuthModule, PaginationModule],
+  imports: [DatabaseModule, CryptographyModule, AuthModule],
   controllers: [UserController],
   providers: [
     CreateUserUseCase,
     FindByEmailUserUseCase,
     FindByIdUserUseCase,
     UpdateUserUseCase,
-    DeleteUserUseCase,
-    FindAllUserUseCase
+    DeleteUserUseCase
   ]
 })
 export class UserModule {}

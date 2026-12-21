@@ -1,11 +1,11 @@
 import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
 import {
   BaseCreateOrUpdateUserProps,
-  UserRepository,
-  UserWithoutPassword
+  UserRepository
 } from "@domain/repositories/user.repository";
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { LoginUseCase } from "@use-cases/auth/login/login.use-case";
+import { UserSession } from "@use-cases/auth/session/session.use-case";
 import { Response } from "express";
 
 @Injectable()
@@ -25,7 +25,7 @@ export class CreateUserUseCase {
       birthDate
     }: BaseCreateOrUpdateUserProps,
     response: Response
-  ): Promise<UserWithoutPassword> {
+  ): Promise<UserSession> {
     const userAlreadyExists = await this.userRepository.findByEmail(email);
 
     if (userAlreadyExists) {
@@ -36,7 +36,7 @@ export class CreateUserUseCase {
 
     const hashedPassword = await this.cryptographyAdapter.hash(password);
 
-    await this.userRepository.create({
+    await this.userRepository.createWithPlatformUserRole({
       firstName,
       lastName,
       email,

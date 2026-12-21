@@ -6,10 +6,11 @@ import { DatabaseModule } from "../database/database.module";
 import { AuthController } from "@infra/controllers/auth/auth.controller";
 import { RouteAuthUseCase } from "@use-cases/auth/route-auth/route-auth.use-case";
 import { LogoutUseCase } from "@use-cases/auth/logout/logout.use-case";
+import { SessionUseCase } from "@use-cases/auth/session/session.use-case";
 
 @Module({
   imports: [DatabaseModule, JwtModule, CryptographyModule],
-  providers: [LoginUseCase, RouteAuthUseCase, LogoutUseCase],
+  providers: [LoginUseCase, RouteAuthUseCase, LogoutUseCase, SessionUseCase],
   controllers: [AuthController],
   exports: [LoginUseCase, RouteAuthUseCase]
 })

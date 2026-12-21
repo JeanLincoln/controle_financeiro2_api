@@ -1,9 +1,7 @@
 import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
 import { JwtAdapter } from "@domain/adapters/jwt.adapter";
-import {
-  UserRepository,
-  UserWithoutPassword
-} from "@domain/repositories/user.repository";
+import { UserRepository } from "@domain/repositories/user.repository";
+import { SessionUseCase, UserSession } from "../session/session.use-case";
 import {
   BadRequestException,
   ForbiddenException,
@@ -18,14 +16,15 @@ export class LoginUseCase {
   constructor(
     private readonly jwtAdapter: JwtAdapter,
     private readonly userRepository: UserRepository,
-    private readonly cryptographyAdapter: CryptographyAdapter
+    private readonly cryptographyAdapter: CryptographyAdapter,
+    private readonly sessionUseCase: SessionUseCase
   ) {}
 
   async execute(
     email: string,
     password: string,
     response: Response
-  ): Promise<UserWithoutPassword> {
+  ): Promise<UserSession> {
     const user = await this.userRepository.findUserWithAllProps({
       email: email
     });
@@ -48,6 +47,7 @@ export class LoginUseCase {
       });
     }
 
+    const session = await this.sessionUseCase.execute({ user });
     const accessToken = await this.jwtAdapter.generateToken(
       {
         id: user.id.toString()
@@ -67,14 +67,6 @@ export class LoginUseCase {
       maxAge: TOKEN_EXPIRATION_IN_SECONDS * 1000
     });
 
-    return {
-      id: user.id,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      email: user.email,
-      birthDate: user.birthDate,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt
-    };
+    return session;
   }
 }

@@ -8,34 +8,12 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
-import {
-  RepositoryToPaginationReturn,
-  RepositoryPaginationParams
-} from "@domain/entities/common/pagination.entity";
 
 export class TypeOrmUserRepository implements UserRepository {
   constructor(
     @InjectRepository(User)
     private readonly userRepository: Repository<User>
   ) {}
-
-  async findAll({
-    skip,
-    take
-  }: RepositoryPaginationParams): Promise<
-    RepositoryToPaginationReturn<UserWithoutPassword>
-  > {
-    const [users, total] = await this.userRepository.findAndCount({
-      select: USER_WITHOUT_PASSWORD_SELECT,
-      skip,
-      take
-    });
-
-    return {
-      data: users,
-      total
-    };
-  }
 
   async findById(id: number): Promise<UserWithoutPassword | null> {
     return this.userRepository.findOne({
@@ -62,21 +40,54 @@ export class TypeOrmUserRepository implements UserRepository {
     });
   }
 
-  async create({
+  async findPlatformPermissions({
+    userId
+  }: {
+    userId: number;
+  }): Promise<string[]> {
+    const permissions = await this.userRepository.query<{ code: string }[]>(
+      `SELECT DISTINCT permission.code
+       FROM user_roles assignment
+       JOIN role_permissions grant_link
+         ON grant_link.role_id = assignment.role_id
+        AND grant_link.scope = assignment.scope
+       JOIN permissions permission
+         ON permission.id = grant_link.permission_id
+        AND permission.scope = grant_link.scope
+       WHERE assignment.user_id = $1 AND assignment.scope = 'PLATFORM'
+       ORDER BY permission.code`,
+      [userId]
+    );
+    return permissions.map(({ code }) => code);
+  }
+
+  async createWithPlatformUserRole({
     firstName,
     lastName,
     email,
     password,
     birthDate
   }: BaseCreateOrUpdateUserProps): Promise<void> {
-    await this.userRepository.save({
-      firstName,
-      lastName,
-      email,
-      password,
-      birthDate,
-      createdAt: new Date(),
-      updatedAt: new Date()
+    await this.userRepository.manager.transaction(async (manager) => {
+      const { id } = await manager.save(User, {
+        firstName,
+        lastName,
+        email,
+        password,
+        birthDate,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      });
+
+      const [assignment] = await manager.query<{ role_id: number }[]>(
+        `INSERT INTO user_roles (user_id, role_id, scope)
+         SELECT $1, id, scope FROM roles WHERE code = $2 AND scope = 'PLATFORM'
+         RETURNING role_id`,
+        [id, "PLATFORM_USER"]
+      );
+      if (!assignment) {
+        throw new Error("The platform user role is missing from the catalog.");
+      }
     });
   }
 

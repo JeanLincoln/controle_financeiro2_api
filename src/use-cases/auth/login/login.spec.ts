@@ -8,6 +8,8 @@ import { CryptographyAdapter } from "@domain/adapters/cryptography.adapter";
 import { CryptographyAdapterStub } from "@test/stubs/adapters/cryptography.stub";
 import { BASE_USER_MOCK, USER_MOCK } from "@test/mocks/user.mock";
 import { generateResponseMock, LOGIN_PARAMS } from "@test/mocks/auth.mock";
+import { PlatformPermission } from "@domain/entities/platform-permission";
+import { SessionUseCase } from "../session/session.use-case";
 
 describe("LoginUseCase", () => {
   function setupTest() {
@@ -18,7 +20,8 @@ describe("LoginUseCase", () => {
     const sut: LoginUseCase = new LoginUseCase(
       jwtAdapter,
       userRepository,
-      cryptographyAdapter
+      cryptographyAdapter,
+      new SessionUseCase(userRepository)
     );
 
     return { sut, jwtAdapter, userRepository, cryptographyAdapter };
@@ -34,6 +37,10 @@ describe("LoginUseCase", () => {
       .mockResolvedValue(USER_MOCK);
     jest.spyOn(jwtAdapter, "generateToken").mockResolvedValue("token");
     jest.spyOn(cryptographyAdapter, "compare").mockResolvedValue(true);
+    const permissions = [PlatformPermission.READ_OWN_PROFILE];
+    const findPermissions = jest
+      .spyOn(userRepository, "findPlatformPermissions")
+      .mockResolvedValue(permissions);
 
     const RES_MOCK = generateResponseMock();
 
@@ -43,7 +50,8 @@ describe("LoginUseCase", () => {
       RES_MOCK
     );
 
-    testUtils.resultExpectations(result, BASE_USER_MOCK);
+    expect(result).toEqual({ ...BASE_USER_MOCK, permissions });
+    expect(findPermissions).toHaveBeenCalledWith({ userId: USER_MOCK.id });
 
     testUtils.timesCalledExpectations({
       times: 1,

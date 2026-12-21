@@ -1,7 +1,3 @@
-import {
-  PaginationMeta,
-  PaginatedResult
-} from "@domain/entities/common/pagination.entity";
 import { User } from "@domain/entities/user.entity";
 import {
   BaseCreateOrUpdateUserProps,
@@ -16,7 +12,7 @@ export const CREATE_OR_UPDATE_USER_PARAMS_MOCK: BaseCreateOrUpdateUserProps = {
   birthDate: new Date()
 };
 
-export const USERS_MOCK: User[] = Array.from({ length: 10 }, (_, index) => ({
+const users: User[] = Array.from({ length: 2 }, (_, index) => ({
   id: index + 1,
   firstName: `Test ${index + 1}`,
   lastName: `User ${index + 1}`,
@@ -31,33 +27,15 @@ export const USERS_MOCK: User[] = Array.from({ length: 10 }, (_, index) => ({
 }));
 
 export const BASE_USER_MOCK: UserWithoutPassword = {
-  id: USERS_MOCK[0].id,
-  firstName: USERS_MOCK[0].firstName,
-  lastName: USERS_MOCK[0].lastName,
-  email: USERS_MOCK[0].email,
-  birthDate: USERS_MOCK[0].birthDate,
-  createdAt: USERS_MOCK[0].createdAt,
-  updatedAt: USERS_MOCK[0].updatedAt
+  id: users[0].id,
+  firstName: users[0].firstName,
+  lastName: users[0].lastName,
+  email: users[0].email,
+  birthDate: users[0].birthDate,
+  createdAt: users[0].createdAt,
+  updatedAt: users[0].updatedAt
 };
 
-export const USER_MOCK: User = USERS_MOCK[0];
+export const USER_MOCK: User = users[0];
 
-export const USER_MOCK_2: User = USERS_MOCK[1];
-
-const USER_PAGINATION_META_MOCK: PaginationMeta = {
-  page: 1,
-  limit: 10,
-  total: 10,
-  totalPages: 1,
-  hasNext: false,
-  hasPrevious: false,
-  firstPage: 1,
-  lastPage: 1,
-  from: 1,
-  to: 10
-};
-
-export const USERS_PAGINATED_MOCK: PaginatedResult<User> = {
-  data: USERS_MOCK,
-  pagination: USER_PAGINATION_META_MOCK
-};
+export const USER_MOCK_2: User = users[1];

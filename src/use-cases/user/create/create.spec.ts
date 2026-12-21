@@ -13,6 +13,8 @@ import { LoginUseCase } from "@use-cases/auth/login/login.use-case";
 import { JwtAdapter } from "@domain/adapters/jwt.adapter";
 import { JwtAdapterStub } from "@test/stubs/adapters/jwt.stub";
 import { generateResponseMock } from "@test/mocks/auth.mock";
+import { SessionUseCase } from "@use-cases/auth/session/session.use-case";
+import { PlatformPermission } from "@domain/entities/platform-permission";
 
 describe("CreateUserUseCase", () => {
   function setupTest() {
@@ -23,7 +25,8 @@ describe("CreateUserUseCase", () => {
     const loginUseCase: LoginUseCase = new LoginUseCase(
       jwtAdapter,
       userRepository,
-      cryptographyAdapter
+      cryptographyAdapter,
+      new SessionUseCase(userRepository)
     );
     const sut: CreateUserUseCase = new CreateUserUseCase(
       userRepository,
@@ -37,9 +40,18 @@ describe("CreateUserUseCase", () => {
   it("should be able to create a new user", async () => {
     const { sut, userRepository, cryptographyAdapter, loginUseCase } =
       setupTest();
-    jest.spyOn(userRepository, "create");
+    const create = jest.spyOn(userRepository, "createWithPlatformUserRole");
     jest.spyOn(userRepository, "findByEmail").mockResolvedValue(null);
-    jest.spyOn(loginUseCase, "execute").mockResolvedValue(BASE_USER_MOCK);
+    const session = {
+      ...BASE_USER_MOCK,
+      permissions: [
+        PlatformPermission.READ_OWN_PROFILE,
+        PlatformPermission.UPDATE_OWN_PROFILE
+      ]
+    };
+    const login = jest
+      .spyOn(loginUseCase, "execute")
+      .mockResolvedValue(session);
     jest.spyOn(cryptographyAdapter, "hash").mockResolvedValue("hashedPassword");
 
     const RESPONSE_MOCK = generateResponseMock();
@@ -47,7 +59,10 @@ describe("CreateUserUseCase", () => {
     const input = { ...CREATE_OR_UPDATE_USER_PARAMS_MOCK, id: USER_MOCK.id };
     const result = await sut.execute(input, RESPONSE_MOCK);
 
-    testUtils.resultExpectations(result, BASE_USER_MOCK);
+    expect(result).toEqual(session);
+    expect(create.mock.invocationCallOrder[0]).toBeLessThan(
+      login.mock.invocationCallOrder[0]
+    );
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: userRepository.findByEmail,
@@ -62,15 +77,10 @@ describe("CreateUserUseCase", () => {
         RESPONSE_MOCK
       ]
     });
-    testUtils.timesCalledExpectations({
-      times: 1,
-      mockFunction: userRepository.create,
-      calledWith: [
-        {
-          ...CREATE_OR_UPDATE_USER_PARAMS_MOCK,
-          password: "hashedPassword"
-        }
-      ]
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith({
+      ...CREATE_OR_UPDATE_USER_PARAMS_MOCK,
+      password: "hashedPassword"
     });
     testUtils.timesCalledExpectations({
       times: 1,
@@ -79,12 +89,29 @@ describe("CreateUserUseCase", () => {
     });
   });
 
+  it("does not start a session if the account and role cannot be saved", async () => {
+    const { sut, userRepository, loginUseCase } = setupTest();
+    jest.spyOn(userRepository, "findByEmail").mockResolvedValue(null);
+    const failure = new Error("Could not assign the role");
+    jest
+      .spyOn(userRepository, "createWithPlatformUserRole")
+      .mockRejectedValue(failure);
+    const login = jest.spyOn(loginUseCase, "execute");
+    const response = generateResponseMock();
+
+    await expect(
+      sut.execute(CREATE_OR_UPDATE_USER_PARAMS_MOCK, response)
+    ).rejects.toBe(failure);
+    expect(login).not.toHaveBeenCalled();
+    expect(response.cookie).not.toHaveBeenCalled();
+  });
+
   it("should throw an error if the user already exists", async () => {
     const { sut, userRepository, cryptographyAdapter, loginUseCase } =
       setupTest();
     jest.spyOn(userRepository, "findByEmail").mockResolvedValue(USER_MOCK);
     jest.spyOn(loginUseCase, "execute");
-    jest.spyOn(userRepository, "create");
+    jest.spyOn(userRepository, "createWithPlatformUserRole");
     jest.spyOn(cryptographyAdapter, "hash");
 
     const RESPONSE_MOCK = generateResponseMock();
@@ -99,7 +126,7 @@ describe("CreateUserUseCase", () => {
       message: "User already exists"
     });
     testUtils.notCalledExpectations([
-      userRepository.create,
+      userRepository.createWithPlatformUserRole,
       cryptographyAdapter.hash,
       loginUseCase.execute
     ]);

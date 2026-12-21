@@ -318,10 +318,6 @@ describe("TypeOrmUserRepository", () => {
   it("selects public user fields and only loads account credentials for a lookup with a filter", async () => {
     const { repository, orm } = setup<User>({ entity: USER_MOCK });
     const sut = new TypeOrmUserRepository(repository);
-    await expect(sut.findAll(sort)).resolves.toEqual({
-      data: [USER_MOCK],
-      total: 1
-    });
     await expect(sut.findById(userId)).resolves.toBe(USER_MOCK);
     await expect(sut.findByEmail(USER_MOCK.email)).resolves.toBe(USER_MOCK);
     await expect(sut.findUserWithAllProps({ email: "" })).resolves.toBeNull();
@@ -335,11 +331,6 @@ describe("TypeOrmUserRepository", () => {
       createdAt: true,
       updatedAt: true
     };
-    expect(orm.findAndCount).toHaveBeenCalledWith(
-      expect.objectContaining({
-        select: profileFields
-      })
-    );
     expect(orm.findOne).toHaveBeenNthCalledWith(1, {
       where: { id: userId },
       select: profileFields
@@ -363,17 +354,41 @@ describe("TypeOrmUserRepository", () => {
     });
   });
 
-  it("persists a new user and applies updates and deletions by ID", async () => {
+  it("creates the user and inserts only the platform user role in the same transaction", async () => {
     const { repository, orm } = setup<User>({ entity: USER_MOCK });
+    const manager = {
+      save: jest.fn().mockResolvedValue(USER_MOCK),
+      query: jest.fn().mockResolvedValue([{ role_id: 2 }])
+    };
+    const transaction = jest.fn(async (run) => run(manager));
+    Object.assign(repository, { manager: { transaction } });
     const sut = new TypeOrmUserRepository(repository);
     const data = CREATE_OR_UPDATE_USER_PARAMS_MOCK;
     const input = { ...data, id: userId + 1, roles: ["PLATFORM_ADMIN"] };
-    await sut.create(input);
-    expect(orm.save).toHaveBeenCalledWith({
+    await sut.createWithPlatformUserRole(input);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(manager.save).toHaveBeenCalledWith(User, {
       ...data,
       createdAt: expect.any(Date),
       updatedAt: expect.any(Date)
     });
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO user_roles"),
+      [userId, "PLATFORM_USER"]
+    );
+    expect(orm.save).not.toHaveBeenCalled();
+
+    manager.query.mockResolvedValueOnce([]);
+    await expect(sut.createWithPlatformUserRole(input)).rejects.toThrow(
+      "The platform user role is missing from the catalog."
+    );
+  });
+
+  it("applies user updates and deletions by ID", async () => {
+    const { repository, orm } = setup<User>({ entity: USER_MOCK });
+    const sut = new TypeOrmUserRepository(repository);
+    const data = CREATE_OR_UPDATE_USER_PARAMS_MOCK;
+    const input = { ...data, id: userId + 1, roles: ["PLATFORM_ADMIN"] };
     await sut.update(userId, input);
     expect(orm.update).toHaveBeenCalledWith(userId, {
       ...data,
@@ -381,5 +396,21 @@ describe("TypeOrmUserRepository", () => {
     });
     await sut.delete(userId);
     expect(orm.delete).toHaveBeenCalledWith(userId);
+  });
+
+  it("reads effective platform permission codes for the requested user", async () => {
+    const { repository } = setup<User>({ entity: USER_MOCK });
+    const code = "platform.profile.read_own";
+    const query = jest.fn().mockResolvedValue([{ code }]);
+    Object.assign(repository, { query });
+    const sut = new TypeOrmUserRepository(repository);
+
+    await expect(sut.findPlatformPermissions({ userId })).resolves.toEqual([
+      code
+    ]);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("assignment.scope = 'PLATFORM'"),
+      [userId]
+    );
   });
 });
