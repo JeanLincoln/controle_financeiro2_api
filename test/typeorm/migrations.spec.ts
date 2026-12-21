@@ -11,6 +11,7 @@ import { UpdateDeletionCascadeRules1788958673065 } from "../../typeorm/migration
 import { MakeTransactionDescriptionNullable1788996243321 } from "../../typeorm/migrations/1788996243321-make-transaction-description-nullable";
 import { CreateTransactionInstallments1789683249745 } from "../../typeorm/migrations/1789683249745-create-transaction-installments";
 import { UseTimestamptzForTransactionAudit1796947200000 } from "../../typeorm/migrations/1796947200000-use-timestamptz-for-transaction-audit";
+import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -44,6 +45,33 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("creates the authorization catalog and removes dependent tables first on rollback", async () => {
+    const { runner, operations, schema } = setup();
+    const migration = new CreateAuthorizationCatalog1797852012522();
+
+    await migration.up(runner);
+    expect([...schema.keys()]).toEqual([
+      "roles",
+      "permissions",
+      "role_permissions",
+      "user_roles"
+    ]);
+    const statements = operations.query.mock.calls.map(([query]) => query);
+    expect(statements).toEqual([
+      expect.stringContaining('INSERT INTO "roles"'),
+      expect.stringContaining('INSERT INTO "permissions"'),
+      expect.stringContaining('INSERT INTO "role_permissions"')
+    ]);
+
+    await migration.down(runner);
+    expect(operations.dropTable.mock.calls).toEqual([
+      ["user_roles"],
+      ["role_permissions"],
+      ["permissions"],
+      ["roles"]
+    ]);
+  });
+
   it("converts creation and update instants and can restore their previous types", async () => {
     const { operations, runner } = setup();
     const migration = new UseTimestamptzForTransactionAudit1796947200000();

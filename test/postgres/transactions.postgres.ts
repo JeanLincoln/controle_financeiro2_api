@@ -21,6 +21,7 @@ import {
   migrationsDirectory,
   openDisposableDataSource
 } from "./disposable-data-source";
+import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
 
 const firstDate = "2025-01-31";
 const amount = 10.01;
@@ -92,7 +93,7 @@ async function waitForConcurrentClients({
   );
 }
 
-describe("private transactions on PostgreSQL", () => {
+describe("application schema on PostgreSQL", () => {
   let dataSource: DataSource;
   let repository: TypeOrmTransactionRepository;
   let appliedTimestamps: number[];
@@ -108,6 +109,9 @@ describe("private transactions on PostgreSQL", () => {
     ).toEqual([]);
     const applied = await dataSource.runMigrations({ transaction: "all" });
     appliedTimestamps = applied.map(({ timestamp }) => timestamp);
+    expect(await dataSource.query("SELECT user_id FROM user_roles")).toEqual(
+      []
+    );
     repository = new TypeOrmTransactionRepository(
       dataSource.getRepository(Transaction)
     );
@@ -140,6 +144,157 @@ describe("private transactions on PostgreSQL", () => {
       },
       { column_name: "updated_at", data_type: "timestamp with time zone" }
     ]);
+  });
+
+  it("loads the approved role catalog and preserves its IDs and grants when seeded again", async () => {
+    const readCatalog = () =>
+      dataSource.query<
+        { id: number; code: string; scope: string; permissions: string[] }[]
+      >(
+        `SELECT role.id, role.code, role.scope,
+                array_agg(permission.code ORDER BY permission.code) AS permissions
+         FROM roles role
+         JOIN role_permissions grant_link ON grant_link.role_id = role.id
+         JOIN permissions permission ON permission.id = grant_link.permission_id
+         GROUP BY role.id
+         ORDER BY role.code`
+      );
+    const before = await readCatalog();
+    expect(before).toEqual([
+      {
+        id: expect.any(Number),
+        code: "GROUP_ADMIN",
+        scope: "GROUP",
+        permissions: [
+          "group.expenses.correct_others",
+          "group.expenses.create",
+          "group.expenses.update_own",
+          "group.guests.manage",
+          "group.members.invite",
+          "group.members.remove_common",
+          "group.read",
+          "group.settings.update"
+        ]
+      },
+      {
+        id: expect.any(Number),
+        code: "GROUP_MEMBER",
+        scope: "GROUP",
+        permissions: [
+          "group.expenses.create",
+          "group.expenses.update_own",
+          "group.read"
+        ]
+      },
+      {
+        id: expect.any(Number),
+        code: "GROUP_OWNER",
+        scope: "GROUP",
+        permissions: [
+          "group.administrators.manage",
+          "group.archive",
+          "group.expenses.correct_others",
+          "group.expenses.create",
+          "group.expenses.update_own",
+          "group.guests.manage",
+          "group.members.invite",
+          "group.members.remove_common",
+          "group.ownership.transfer",
+          "group.read",
+          "group.settings.update"
+        ]
+      },
+      ...["PLATFORM_ADMIN", "PLATFORM_USER"].map((code) => ({
+        id: expect.any(Number),
+        code,
+        scope: "PLATFORM",
+        permissions: [
+          "platform.profile.read_own",
+          "platform.profile.update_own"
+        ]
+      }))
+    ]);
+    const runner = dataSource.createQueryRunner();
+    try {
+      await new CreateAuthorizationCatalog1797852012522().seedCatalog(runner);
+    } finally {
+      await runner.release();
+    }
+    await expect(readCatalog()).resolves.toEqual(before);
+  });
+
+  it.each([
+    ["PLATFORM", "fk_role_permissions_permission_scope"],
+    ["GROUP", "fk_role_permissions_role_scope"]
+  ])(
+    "rejects a mixed-scope grant declared as %s",
+    async (scope, constraint) => {
+      await expect(
+        dataSource.query(
+          `INSERT INTO role_permissions (role_id, permission_id, scope)
+         SELECT role.id, permission.id, $1
+         FROM roles role CROSS JOIN permissions permission
+         WHERE role.code = 'PLATFORM_ADMIN' AND permission.code = 'group.read'`,
+          [scope]
+        )
+      ).rejects.toMatchObject({ driverError: { code: "23503", constraint } });
+    }
+  );
+
+  it("rejects duplicate catalog codes and grants", async () => {
+    await expect(
+      dataSource.query(
+        "INSERT INTO roles (code, scope) VALUES ('PLATFORM_USER', 'PLATFORM')"
+      )
+    ).rejects.toMatchObject({
+      driverError: { code: "23505", constraint: "uq_roles_code" }
+    });
+    await expect(
+      dataSource.query(
+        "INSERT INTO permissions (code, scope) VALUES ('group.read', 'GROUP')"
+      )
+    ).rejects.toMatchObject({
+      driverError: { code: "23505", constraint: "uq_permissions_code" }
+    });
+    await expect(
+      dataSource.query(
+        `INSERT INTO role_permissions (role_id, permission_id, scope)
+         SELECT role.id, permission.id, 'GROUP'
+         FROM roles role CROSS JOIN permissions permission
+         WHERE role.code = 'GROUP_MEMBER' AND permission.code = 'group.read'`
+      )
+    ).rejects.toMatchObject({
+      driverError: { code: "23505", constraint: "pk_role_permissions" }
+    });
+  });
+
+  it("accepts only platform roles in global user assignments and rejects duplicates", async () => {
+    const { userId } = await createPurchaseFixture({ dataSource });
+    const assignRole = (roleCode: string) =>
+      dataSource.query(
+        `INSERT INTO user_roles (user_id, role_id)
+         SELECT $1, id FROM roles WHERE code = $2 RETURNING scope`,
+        [userId, roleCode]
+      );
+
+    await expect(assignRole("PLATFORM_USER")).resolves.toEqual([
+      { scope: "PLATFORM" }
+    ]);
+    await expect(assignRole("PLATFORM_USER")).rejects.toMatchObject({
+      driverError: { code: "23505", constraint: "pk_user_roles" }
+    });
+    await expect(assignRole("GROUP_OWNER")).rejects.toMatchObject({
+      driverError: { code: "23503", constraint: "fk_user_roles_role_scope" }
+    });
+    await expect(
+      dataSource.query(
+        `INSERT INTO user_roles (user_id, role_id, scope)
+         SELECT $1, id, 'GROUP' FROM roles WHERE code = 'GROUP_OWNER'`,
+        [userId]
+      )
+    ).rejects.toMatchObject({
+      driverError: { code: "23514", constraint: "ck_user_roles_platform_scope" }
+    });
   });
 
   it("filters private installments and lists only the owner's rows", async () => {
