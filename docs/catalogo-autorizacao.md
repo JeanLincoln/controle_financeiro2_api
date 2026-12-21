@@ -45,5 +45,42 @@ requisição. A ausência de permissão ou o acesso ao perfil de outra conta
 retorna 403. `GET /users` retorna 404. A resolução por código de usuário
 será feita no fluxo de convites.
 
+## Concessão e revogação de administrador
+
+Use uma conexão direta com o PostgreSQL, na base confirmada, com um login
+individual de operação aprovado para essa tarefa. Após aplicar a migration,
+o responsável pelo banco usa a conta proprietária da função para conceder
+apenas o privilégio de execução ao login aprovado. O login precisa de
+`USAGE` no schema `public`. Conceda a execução somente a quem opera o
+procedimento e mantenha a credencial de operação separada da credencial
+da API.
+
+```sql
+GRANT EXECUTE ON FUNCTION public.set_platform_admin(integer, boolean)
+TO operador_autorizado;
+```
+
+Com o login autorizado, informe o ID interno da conta e `true` para conceder
+ou `false` para revogar. O exemplo usa o ID fictício `42`.
+
+```sql
+SELECT public.set_platform_admin(42, true) AS changed;
+SELECT public.set_platform_admin(42, false) AS changed;
+```
+
+`changed = true` significa que o papel mudou e o evento foi gravado.
+`changed = false` significa que o vínculo já estava no estado solicitado.
+Um ID inexistente é rejeitado. A autorização é conferida no PostgreSQL,
+e a função grava a alteração e o evento na mesma transação. A revogação
+retira apenas `PLATFORM_ADMIN`. Permissões concedidas por `PLATFORM_USER`
+continuam disponíveis.
+
+A tabela `authorization_audit_events` guarda o escopo, a ação, o login
+do banco que iniciou a sessão, o ID da conta afetada e o instante da mudança.
+O acesso de leitura à tabela é administrado separadamente da execução da
+função. O ID do alvo é guardado como referência histórica para preservar
+os eventos após a exclusão da conta. A reversão da migration remove a
+função e a tabela de auditoria.
+
 Use `pnpm test:postgres` para validar o catálogo, as constraints e a
 ausência de atribuições automáticas numa instância descartável.

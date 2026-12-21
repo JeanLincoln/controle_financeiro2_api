@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { DataSource } from "typeorm";
+import { JwtService } from "@nestjs/jwt";
+import { DataSource, EntityManager } from "typeorm";
 import { PlatformPermission } from "@domain/entities/platform-permission";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { Origin } from "@domain/entities/origin.entity";
@@ -18,6 +19,12 @@ import {
 } from "@domain/repositories/transaction.repository";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
 import { TypeOrmUserRepository } from "@infra/repositories/user/user.repository";
+import { JwtIntegration } from "@infra/integrations/jwt/jwt.integration";
+import {
+  AuthenticatedRequest,
+  RouteAuthUseCase
+} from "@use-cases/auth/route-auth/route-auth.use-case";
+import { SessionUseCase } from "@use-cases/auth/session/session.use-case";
 import { installmentSchedule } from "@utils/transaction/installment-schedule";
 import {
   migrationsDirectory,
@@ -64,6 +71,21 @@ function registrationFixture() {
     email: `registration-${randomUUID()}@example.test`,
     password: "fixture"
   };
+}
+
+function changePlatformAdmin({
+  manager,
+  targetId,
+  grant
+}: {
+  manager: EntityManager;
+  targetId: number;
+  grant: boolean;
+}) {
+  return manager.query<{ changed: boolean }[]>(
+    "SELECT public.set_platform_admin($1, $2) AS changed",
+    [targetId, grant]
+  );
 }
 
 async function countPurchaseRows({
@@ -370,6 +392,153 @@ describe("application schema on PostgreSQL", () => {
       await runner.release();
     }
   });
+
+  it("requires authorization to change platform administrators and revokes access on the existing session", async () => {
+    await dataSource.query(
+      "CREATE ROLE c02d_operator; CREATE ROLE c02d_unprivileged"
+    );
+    await dataSource.query(
+      "GRANT EXECUTE ON FUNCTION public.set_platform_admin(integer, boolean) TO c02d_operator"
+    );
+    const { id: targetId } = await dataSource.manager.save(
+      User,
+      registrationFixture()
+    );
+    await expect(
+      dataSource.transaction(async (manager) => {
+        await manager.query(
+          "SET LOCAL SESSION AUTHORIZATION c02d_unprivileged"
+        );
+        return changePlatformAdmin({ manager, targetId, grant: true });
+      })
+    ).rejects.toMatchObject({ driverError: { code: "42501" } });
+    await expect(
+      dataSource.query(
+        "SELECT 1 FROM authorization_audit_events WHERE target_user_id = $1",
+        [targetId]
+      )
+    ).resolves.toEqual([]);
+
+    await dataSource.transaction(async (manager) => {
+      await manager.query("SET LOCAL SESSION AUTHORIZATION c02d_operator");
+      await expect(
+        manager.query(
+          `SELECT has_table_privilege('public.user_roles', 'INSERT, DELETE') AS write_roles,
+                has_table_privilege('public.authorization_audit_events', 'SELECT, INSERT, UPDATE, DELETE') AS access_audit`
+        )
+      ).resolves.toEqual([{ write_roles: false, access_audit: false }]);
+      await expect(
+        changePlatformAdmin({ manager, targetId, grant: true })
+      ).resolves.toEqual([{ changed: true }]);
+      await expect(
+        changePlatformAdmin({ manager, targetId, grant: true })
+      ).resolves.toEqual([{ changed: false }]);
+    });
+
+    const users = new TypeOrmUserRepository(dataSource.getRepository(User));
+    const jwt = new JwtIntegration(
+      new JwtService({ secret: "test-signing-key-only" })
+    );
+    const authenticate = new RouteAuthUseCase(jwt, users);
+    const session = new SessionUseCase(users);
+    const token = await jwt.generateToken(
+      { id: String(targetId) },
+      {
+        subject: String(targetId),
+        expiresIn: 120,
+        issuer: "controle-financeiro",
+        audience: "users"
+      }
+    );
+    const readSession = async () => {
+      const request = {
+        headers: { cookie: `Authorization=${token}` }
+      } as AuthenticatedRequest;
+      await authenticate.execute(request);
+      return session.execute({ user: request.user });
+    };
+    await expect(readSession()).resolves.toMatchObject({
+      id: targetId,
+      permissions: [
+        PlatformPermission.READ_OWN_PROFILE,
+        PlatformPermission.UPDATE_OWN_PROFILE
+      ]
+    });
+
+    await dataSource.transaction(async (manager) => {
+      await manager.query("SET LOCAL SESSION AUTHORIZATION c02d_operator");
+      await expect(
+        changePlatformAdmin({ manager, targetId, grant: false })
+      ).resolves.toEqual([{ changed: true }]);
+      await expect(
+        changePlatformAdmin({ manager, targetId, grant: false })
+      ).resolves.toEqual([{ changed: false }]);
+    });
+    await expect(readSession()).resolves.toEqual({
+      id: targetId,
+      permissions: []
+    });
+
+    const log = await dataSource.query(
+      "SELECT * FROM authorization_audit_events WHERE target_user_id = $1 ORDER BY id",
+      [targetId]
+    );
+    expect(log).toEqual(
+      ["PLATFORM_ADMIN_GRANTED", "PLATFORM_ADMIN_REVOKED"].map((action) => ({
+        id: expect.any(Number),
+        scope: "PLATFORM",
+        action,
+        actor_database_role: "c02d_operator",
+        target_user_id: targetId,
+        created_at: expect.any(Date)
+      }))
+    );
+  });
+
+  it.each([true, false])(
+    "rolls back the platform role change (grant=%s) if the audit insert fails",
+    async (grant) => {
+      const runner = dataSource.createQueryRunner();
+      await runner.startTransaction();
+      try {
+        const { manager } = runner;
+        const { id: targetId } = await manager.save(
+          User,
+          registrationFixture()
+        );
+        if (!grant) {
+          await changePlatformAdmin({ manager, targetId, grant: true });
+        }
+        await runner.query(
+          "ALTER TABLE authorization_audit_events ADD CONSTRAINT c02d_test_no_events CHECK (false) NOT VALID"
+        );
+        await expect(
+          manager.transaction((connection) =>
+            changePlatformAdmin({ manager: connection, targetId, grant })
+          )
+        ).rejects.toMatchObject({
+          driverError: { code: "23514", constraint: "c02d_test_no_events" }
+        });
+        await expect(
+          manager.query(
+            `SELECT role.code FROM user_roles assignment
+         JOIN roles role ON role.id = assignment.role_id
+         WHERE assignment.user_id = $1`,
+            [targetId]
+          )
+        ).resolves.toEqual(grant ? [] : [{ code: "PLATFORM_ADMIN" }]);
+        await expect(
+          manager.query(
+            "SELECT action FROM authorization_audit_events WHERE target_user_id = $1",
+            [targetId]
+          )
+        ).resolves.toEqual(grant ? [] : [{ action: "PLATFORM_ADMIN_GRANTED" }]);
+      } finally {
+        await runner.rollbackTransaction();
+        await runner.release();
+      }
+    }
+  );
 
   it("filters private installments by owner even when the other user is a platform administrator", async () => {
     const owner = await createPurchaseFixture({ dataSource });

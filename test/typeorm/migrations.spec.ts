@@ -12,6 +12,7 @@ import { MakeTransactionDescriptionNullable1788996243321 } from "../../typeorm/m
 import { CreateTransactionInstallments1789683249745 } from "../../typeorm/migrations/1789683249745-create-transaction-installments";
 import { UseTimestamptzForTransactionAudit1796947200000 } from "../../typeorm/migrations/1796947200000-use-timestamptz-for-transaction-audit";
 import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
+import { CreatePlatformAuthorizationAudit1797853656389 } from "../../typeorm/migrations/1797853656389-create-platform-authorization-audit";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -45,6 +46,37 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("creates a restricted platform audit procedure and drops it before its table", async () => {
+    const { runner, operations, schema } = setup();
+    const migration = new CreatePlatformAuthorizationAudit1797853656389();
+
+    await migration.up(runner);
+    const table = schema.get("authorization_audit_events");
+    expect(table?.schema).toBe("public");
+    expect(table?.columns.map(({ name }) => name)).toEqual([
+      "id",
+      "scope",
+      "action",
+      "actor_database_role",
+      "target_user_id",
+      "created_at"
+    ]);
+    const [definition] = operations.query.mock.calls[0];
+    expect(definition).toContain("CREATE FUNCTION public.set_platform_admin");
+    expect(definition).toContain("FROM PUBLIC, CURRENT_USER");
+
+    await migration.down(runner);
+    expect(operations.query).toHaveBeenLastCalledWith(
+      "DROP FUNCTION public.set_platform_admin(integer, boolean)"
+    );
+    expect(operations.dropTable).toHaveBeenCalledWith(
+      "public.authorization_audit_events"
+    );
+    expect(operations.query.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      operations.dropTable.mock.invocationCallOrder[0]
+    );
+  });
+
   it("creates the authorization catalog and removes dependent tables first on rollback", async () => {
     const { runner, operations, schema } = setup();
     const migration = new CreateAuthorizationCatalog1797852012522();
