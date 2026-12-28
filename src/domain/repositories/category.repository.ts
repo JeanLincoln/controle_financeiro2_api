@@ -16,10 +16,12 @@ export type BaseCategory = Omit<
   "transactions" | "user" | "subCategories"
 >;
 
-export type CreateOrUpdateAllCategoryProps = Omit<
-  BaseCategory,
-  "id" | "createdAt" | "updatedAt"
->;
+export type CreateOrUpdateAllCategoryProps = {
+  name: string;
+  description?: string | null;
+  color: string;
+  icon: string;
+};
 
 export type CreateCategoryReturn = {
   id: number;

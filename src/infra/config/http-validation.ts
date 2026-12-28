@@ -14,10 +14,6 @@ const strictBodyValidationOptions: ValidationPipeOptions = {
   forbidNonWhitelisted: true
 };
 
-export const transactionBodyValidationPipe = new ValidationPipe(
-  strictBodyValidationOptions
-);
-
-export const userBodyValidationPipe = new ValidationPipe(
+export const strictBodyValidationPipe = new ValidationPipe(
   strictBodyValidationOptions
 );

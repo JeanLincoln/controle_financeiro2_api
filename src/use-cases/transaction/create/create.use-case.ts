@@ -7,7 +7,7 @@ import {
 } from "@domain/repositories/financial-command-receipt";
 import {
   CreateTransactionData,
-  CreateTransactionFields,
+  CreateOrUpdateAllTransactionProps,
   CreateTransactionParams,
   InstallmentCreateResult,
   ScheduledInstallment,
@@ -40,7 +40,7 @@ interface BuildInstallmentScheduleParams {
 }
 
 interface BuildCreationRequestParams {
-  data: CreateTransactionFields;
+  data: CreateOrUpdateAllTransactionProps;
   relations: TransactionRelations;
   key: string;
   count?: number;

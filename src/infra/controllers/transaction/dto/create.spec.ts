@@ -1,4 +1,4 @@
-import { transactionBodyValidationPipe } from "@infra/config/http-validation";
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import { CreateTransactionDto } from "./create.dto";
 
 describe("CreateTransactionDto", () => {
@@ -19,7 +19,7 @@ describe("CreateTransactionDto", () => {
   const installment = { ...single, installments: { count: 3 } };
 
   function validate(body: object): Promise<CreateTransactionDto> {
-    return transactionBodyValidationPipe.transform(body, {
+    return strictBodyValidationPipe.transform(body, {
       type: "body",
       metatype: CreateTransactionDto
     });
@@ -50,6 +50,7 @@ describe("CreateTransactionDto", () => {
     { installments: { count: 1 } },
     { installments: { count: 121 } },
     { installments: { count: 2.5 } },
+    { installments: { count: "3" } },
     { installments: { count: 3, unknown: true } },
     { installments: {} },
     { installments: null },

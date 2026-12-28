@@ -115,10 +115,13 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
 
   async create(
     user: User,
-    category: CreateOrUpdateAllCategoryProps
+    { name, description, color, icon }: CreateOrUpdateAllCategoryProps
   ): Promise<CreateCategoryReturn | void> {
     const categoryInstance = this.categoryRepository.create({
-      ...category,
+      name,
+      description,
+      color,
+      icon,
       user: user,
       createdAt: new Date(),
       updatedAt: new Date()
@@ -131,10 +134,13 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
   async update(
     id: number,
     userId: number,
-    category: CreateOrUpdateAllCategoryProps
+    { name, description, color, icon }: CreateOrUpdateAllCategoryProps
   ): Promise<void> {
     await this.categoryRepository.update(id, {
-      ...category,
+      name,
+      description,
+      color,
+      icon,
       user: { id: userId },
       updatedAt: new Date()
     });

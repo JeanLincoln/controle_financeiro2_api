@@ -15,10 +15,12 @@ export type BaseSubCategory = Omit<
   "category" | "transactions" | "categoryId"
 >;
 
-export type CreateOrUpdateAllSubCategoryProps = Omit<
-  BaseSubCategory,
-  "id" | "createdAt" | "updatedAt"
->;
+export type CreateOrUpdateAllSubCategoryProps = {
+  name: string;
+  description?: string | null;
+  color: string;
+  icon: string;
+};
 
 export type SubCategoryOption = Pick<SubCategory, "id" | "name">;
 

@@ -1,3 +1,4 @@
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import {
   Body,
   Controller,
@@ -13,7 +14,7 @@ import {
 } from "@nestjs/common";
 import { CreateCategoryUseCase } from "@use-cases/category/create/create.use-case";
 import { CreateCategoryDto } from "./dto/create.dto";
-import { ApiCookieAuth } from "@nestjs/swagger";
+import { ApiBadRequestResponse, ApiCookieAuth } from "@nestjs/swagger";
 import { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
 import { FindAllCategoryUseCase } from "@use-cases/category/find-all/find-all.use-case";
@@ -44,9 +45,10 @@ export class CategoryController {
   ) {}
 
   @Post()
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async create(
     @Req() req: AuthenticatedRequest,
-    @Body() body: CreateCategoryDto
+    @Body(strictBodyValidationPipe) body: CreateCategoryDto
   ) {
     return this.createCategoryUseCase.execute(req.user, body);
   }
@@ -79,10 +81,11 @@ export class CategoryController {
   }
 
   @Put(":categoryId")
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async update(
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateCategoryParamDto,
-    @Body() body: UpdateCategoryDto
+    @Body(strictBodyValidationPipe) body: UpdateCategoryDto
   ) {
     return this.updateCategoryUseCase.execute(
       req.user.id,

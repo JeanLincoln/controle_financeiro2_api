@@ -3,11 +3,11 @@ import {
   MAX_TRANSACTION_ID
 } from "@domain/repositories/transaction.repository";
 import { TransactionType } from "@domain/entities/transaction.entity";
-import { NumberArrayValidations } from "@infra/commons/decorators/dto-decorators/array-validations.decorator";
 import { TransactionTypeValidations } from "@infra/commons/decorators/dto-decorators/transaction-type-validation.decorator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
 import {
+  IsArray,
   IsDate,
   IsEnum,
   IsInt,
@@ -16,6 +16,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   Validate,
   ValidatorConstraint,
@@ -62,20 +63,26 @@ function validateTransactionDate({
 export class TransactionFieldsDto {
   @ApiProperty({
     example: "Salary",
-    description: "The name of the transaction"
+    description: "The name of the transaction",
+    maxLength: 255
   })
+  @Transform(({ obj }) => obj.name, { toClassOnly: true })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(255)
   name: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: "Monthly salary payment",
     description: "A brief description of the transaction",
-    required: false
+    type: String,
+    nullable: true,
+    maxLength: 255
   })
   @IsString()
   @IsOptional()
-  description: string;
+  @MaxLength(255)
+  description?: string | null;
 
   @TransactionTypeValidations({
     description: "Whether the transaction is income or an expense.",
@@ -114,30 +121,38 @@ export class TransactionFieldsDto {
   transactionDate: Date;
 
   @ApiProperty({
-    example: "1",
-    description: "The ID of the origin associated with the transaction"
+    example: 1,
+    description: "The ID of the origin associated with the transaction",
+    minimum: 1,
+    maximum: MAX_TRANSACTION_ID
   })
+  @Transform(({ obj }) => obj.originId, { toClassOnly: true })
   @IsInt()
   @Max(MAX_TRANSACTION_ID)
   @Min(1)
   @IsNotEmpty()
   originId: number;
 
-  @NumberArrayValidations({
-    description: "The ID of the categories associated with the transaction",
+  @ApiProperty({
+    description: "The IDs of the categories associated with the transaction",
     example: [1, 2, 3],
-    required: true
+    type: [Number]
   })
+  @IsArray()
   @IsInt({ each: true })
+  @Min(1, { each: true })
   @Max(MAX_TRANSACTION_ID, { each: true })
   categoriesIds: number[];
 
-  @NumberArrayValidations({
-    description: "The ID of the sub-categories associated with the transaction",
+  @ApiProperty({
+    description:
+      "The IDs of the sub-categories associated with the transaction",
     example: [1, 2, 3],
-    required: true
+    type: [Number]
   })
+  @IsArray()
   @IsInt({ each: true })
+  @Min(1, { each: true })
   @Max(MAX_TRANSACTION_ID, { each: true })
   subCategoriesIds: number[];
 }

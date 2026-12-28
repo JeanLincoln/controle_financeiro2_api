@@ -19,6 +19,7 @@ import { TransactionFieldsDto } from "./transaction.dto";
 
 class TransactionInstallmentsDto {
   @ApiProperty({ example: 3, minimum: 2, maximum: MAX_INSTALLMENTS })
+  @Transform(({ obj }) => obj.count, { toClassOnly: true })
   @IsInt()
   @Min(2)
   @Max(MAX_INSTALLMENTS)

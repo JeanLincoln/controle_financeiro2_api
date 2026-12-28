@@ -31,21 +31,21 @@ export class Category {
     type: "text",
     nullable: true
   })
-  description: string;
+  description: string | null;
 
   @Column({
     type: "varchar",
     length: 7,
     nullable: true
   })
-  color: string;
+  color: string | null;
 
   @Column({
     type: "varchar",
     length: 255,
     nullable: true
   })
-  icon: string;
+  icon: string | null;
 
   @CreateDateColumn({
     name: "created_at",

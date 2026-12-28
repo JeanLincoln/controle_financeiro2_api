@@ -1,3 +1,4 @@
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import {
   Body,
   Controller,
@@ -17,7 +18,11 @@ import {
   CreateSubCategoryParams
 } from "./dto/create.dto";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
-import { ApiCookieAuth, ApiParam } from "@nestjs/swagger";
+import {
+  ApiBadRequestResponse,
+  ApiCookieAuth,
+  ApiParam
+} from "@nestjs/swagger";
 import { FindAllSubCategoryUseCase } from "@use-cases/sub-category/find-all/find-all.use-case";
 import { DeleteSubCategoryUseCase } from "@use-cases/sub-category/delete/delete.use-case";
 import {
@@ -58,10 +63,12 @@ export class SubCategoryController {
   }
 
   @Post(":categoryId")
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async create(
     @Req() req: AuthenticatedRequest,
     @Param() params: CreateSubCategoryParams,
-    @Body() createSubCategoryDto: CreateSubCategoryBodyDto
+    @Body(strictBodyValidationPipe)
+    createSubCategoryDto: CreateSubCategoryBodyDto
   ) {
     return this.createSubCategoryUseCase.execute(
       req.user.id,
@@ -98,11 +105,13 @@ export class SubCategoryController {
       "Destination category id. Use a different owned category to move the sub-category.",
     type: Number
   })
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async update(
     @Req()
     req: AuthenticatedRequest,
     @Param() params: UpdateSubCategoryParamDto,
-    @Body() updateSubCategoryDto: UpdateSubCategoryBodyDto
+    @Body(strictBodyValidationPipe)
+    updateSubCategoryDto: UpdateSubCategoryBodyDto
   ) {
     return this.updateSubCategoryUseCase.execute(
       req.user.id,

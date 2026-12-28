@@ -22,10 +22,13 @@ export class TypeOrmSubCategoryRepository implements SubCategoryRepository {
 
   async create(
     categoryId: number,
-    subCategory: CreateOrUpdateAllSubCategoryProps
+    { name, description, color, icon }: CreateOrUpdateAllSubCategoryProps
   ): Promise<void> {
     const subCategoryInstance = this.subCategoryRepository.create({
-      ...subCategory,
+      name,
+      description,
+      color,
+      icon,
       category: { id: categoryId },
       createdAt: new Date(),
       updatedAt: new Date()
@@ -146,10 +149,13 @@ export class TypeOrmSubCategoryRepository implements SubCategoryRepository {
   async update(
     id: number,
     categoryId: number,
-    subCategory: CreateOrUpdateAllSubCategoryProps
+    { name, description, color, icon }: CreateOrUpdateAllSubCategoryProps
   ): Promise<void> {
     await this.subCategoryRepository.update(id, {
-      ...subCategory,
+      name,
+      description,
+      color,
+      icon,
       category: { id: categoryId },
       updatedAt: new Date()
     });

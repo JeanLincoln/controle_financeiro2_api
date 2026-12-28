@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { JwtService } from "@nestjs/jwt";
 import { DataSource, EntityManager } from "typeorm";
+import { Category } from "@domain/entities/category.entity";
 import { PlatformPermission } from "@domain/entities/platform-permission";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { Origin } from "@domain/entities/origin.entity";
@@ -19,6 +20,7 @@ import {
   TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
+import { TypeOrmCategoryRepository } from "@infra/repositories/category/category.repository";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
 import { TypeOrmUserRepository } from "@infra/repositories/user/user.repository";
 import { JwtIntegration } from "@infra/integrations/jwt/jwt.integration";
@@ -158,6 +160,44 @@ describe("application schema on PostgreSQL", () => {
 
   afterAll(async () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
+  });
+
+  it("preserves an omitted category description and clears it on explicit null", async () => {
+    const user = await dataSource
+      .getRepository(User)
+      .save(registrationFixture());
+    const categories = dataSource.getRepository(Category);
+    const categoryRepository = new TypeOrmCategoryRepository(categories);
+    const appearance = {
+      color: "#aabbcc",
+      icon: "cart"
+    };
+    const created = await categoryRepository.create(user, {
+      name: "Mercado",
+      description: "Compras do mês",
+      ...appearance
+    });
+    const id = created!.id;
+
+    await categoryRepository.update(id, user.id, {
+      name: "Supermercado",
+      ...appearance
+    });
+    await expect(categories.findOneByOrFail({ id })).resolves.toMatchObject({
+      name: "Supermercado",
+      description: "Compras do mês",
+      ...appearance
+    });
+
+    await categoryRepository.update(id, user.id, {
+      name: "Supermercado",
+      description: null,
+      ...appearance
+    });
+    await expect(categories.findOneByOrFail({ id })).resolves.toMatchObject({
+      description: null,
+      ...appearance
+    });
   });
 
   it("applies every versioned migration from an empty database", async () => {

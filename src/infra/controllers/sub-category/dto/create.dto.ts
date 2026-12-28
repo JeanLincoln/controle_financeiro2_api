@@ -1,7 +1,14 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsNotEmpty, IsInt, IsOptional, Max, Min } from "class-validator";
-import { IsString } from "class-validator";
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min
+} from "class-validator";
 
 export class CreateSubCategoryParams {
   @ApiProperty({
@@ -19,34 +26,44 @@ export class CreateSubCategoryParams {
 export class CreateSubCategoryBodyDto {
   @ApiProperty({
     description: "The name of the sub category",
-    example: "Sub Category 1"
+    example: "Sub Category 1",
+    maxLength: 100
   })
+  @Transform(({ obj }) => obj.name, { toClassOnly: true })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   name: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description: "The description of the sub category",
     example: "Sub Category 1 description",
-    required: false
+    type: String,
+    nullable: true
   })
   @IsString()
   @IsOptional()
-  description: string;
+  description?: string | null;
 
   @ApiProperty({
     description: "The color of the sub category",
-    example: "#000000"
+    example: "#000000",
+    maxLength: 7
   })
+  @Transform(({ obj }) => obj.color, { toClassOnly: true })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(7)
   color: string;
 
   @ApiProperty({
     description: "The icon of the sub category",
-    example: "fa-solid fa-house"
+    example: "fa-solid fa-house",
+    maxLength: 255
   })
+  @Transform(({ obj }) => obj.icon, { toClassOnly: true })
   @IsString()
   @IsNotEmpty()
+  @MaxLength(255)
   icon: string;
 }

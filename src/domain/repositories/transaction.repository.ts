@@ -31,8 +31,8 @@ export type BaseTransaction = Omit<
 
 export type CreateOrUpdateAllTransactionProps = Omit<
   BaseTransaction,
-  "id" | "createdAt" | "updatedAt"
->;
+  "id" | "createdAt" | "updatedAt" | "description"
+> & { description?: string | null };
 
 export type TransactionsFields = keyof Transaction;
 
@@ -164,12 +164,7 @@ export interface ScheduledInstallment {
   installmentNumber: number;
 }
 
-export type CreateTransactionFields = Omit<
-  CreateOrUpdateAllTransactionProps,
-  "description"
-> & { description?: string | null };
-
-export type CreateTransactionData = CreateTransactionFields & {
+export type CreateTransactionData = CreateOrUpdateAllTransactionProps & {
   idempotencyKey: string;
   confirmDuplicate?: boolean;
   installments?: { count: number };
@@ -178,7 +173,7 @@ export type CreateTransactionData = CreateTransactionFields & {
 export interface CreateTransactionParams {
   userId: number;
   relations: TransactionRelations;
-  data: CreateTransactionFields;
+  data: CreateOrUpdateAllTransactionProps;
   request: FinancialCommandRequest;
   confirmDuplicate?: boolean;
 }

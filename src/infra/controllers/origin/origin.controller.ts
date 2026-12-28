@@ -1,3 +1,4 @@
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import {
   Body,
   Controller,
@@ -12,7 +13,7 @@ import {
   UseGuards
 } from "@nestjs/common";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
-import { ApiCookieAuth } from "@nestjs/swagger";
+import { ApiBadRequestResponse, ApiCookieAuth } from "@nestjs/swagger";
 import { CreateOriginBodyDto } from "./dto/create.dto";
 import { CreateOriginUseCase } from "@use-cases/origin/create/create.use-case";
 import { UpdateOriginUseCase } from "@use-cases/origin/update/update.use-case";
@@ -45,9 +46,10 @@ export class OriginController {
   ) {}
 
   @Post()
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async create(
     @Req() req: AuthenticatedRequest,
-    @Body() body: CreateOriginBodyDto
+    @Body(strictBodyValidationPipe) body: CreateOriginBodyDto
   ) {
     return this.createOriginUseCase.execute(req.user.id, body);
   }
@@ -81,10 +83,11 @@ export class OriginController {
   }
 
   @Put(":originId")
+  @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   async update(
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateOriginParamDto,
-    @Body() body: UpdateOriginBodyDto
+    @Body(strictBodyValidationPipe) body: UpdateOriginBodyDto
   ) {
     return this.updateOriginUseCase.execute(params.originId, req.user.id, body);
   }

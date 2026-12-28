@@ -14,6 +14,8 @@ Cada parcela é uma transação, vinculada a `transaction_installment_groups`. T
 
 ## Contratos
 
+Consulte os [campos e erros das escritas financeiras](escritas-financeiras.md).
+
 `POST /transaction` cria uma transação avulsa ou parcelada. Os dois modos recebem os campos comuns (`name`, `description`, `type`, `originId`, `categoriesIds`, `subCategoriesIds`), `amount` e `transactionDate`. A criação avulsa mantém o status 201 sem corpo. Para parcelar, envie `installments: { "count": 3 }`. Nesse caso, `amount` é o total, `transactionDate` é a primeira data em `YYYY-MM-DD` e a resposta 201 contém `{ groupId, installmentsCount }`.
 
 O UUID `idempotencyKey` é obrigatório no corpo JSON para criar uma transação avulsa ou parcelada. Uma chave ausente ou inválida retorna `400 Bad Request`. Depois de validar o corpo, o caso de uso carrega a origem, as categorias e as subcategorias informadas e verifica se pertencem ao usuário autenticado. Essa verificação ocorre antes de consultar o recibo sob lock. Uma associação excluída retorna `404 Not Found`, inclusive em um reenvio. Uma associação de outro usuário retorna `403 Forbidden`.

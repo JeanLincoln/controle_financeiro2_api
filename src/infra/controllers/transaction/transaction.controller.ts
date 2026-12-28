@@ -1,4 +1,4 @@
-import { transactionBodyValidationPipe } from "@infra/config/http-validation";
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import { PaginationQueryDto } from "@infra/commons/dto/pagination.dto";
 import { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
 import {
@@ -73,7 +73,7 @@ export class TransactionController {
   })
   async create(
     @Req() req: AuthenticatedRequest,
-    @Body(transactionBodyValidationPipe) body: CreateTransactionDto
+    @Body(strictBodyValidationPipe) body: CreateTransactionDto
   ) {
     const { originId, categoriesIds, subCategoriesIds, ...data } = body;
     return this.createTransactionUseCase.execute({
@@ -127,7 +127,7 @@ export class TransactionController {
   async update(
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateTransactionParamDto,
-    @Body(transactionBodyValidationPipe)
+    @Body(strictBodyValidationPipe)
     transactionData: UpdateTransactionBodyDto,
     @Query() options: UpdateTransactionQueryDto
   ) {

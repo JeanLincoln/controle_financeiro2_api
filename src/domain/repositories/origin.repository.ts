@@ -12,10 +12,12 @@ import { TransactionType } from "@domain/entities/transaction.entity";
 
 export type BaseOrigin = Omit<Origin, "transactions" | "user">;
 
-export type CreateOrUpdateAllOriginProps = Omit<
-  BaseOrigin,
-  "id" | "createdAt" | "updatedAt"
->;
+export type CreateOrUpdateAllOriginProps = {
+  name: string;
+  description?: string | null;
+  color: string;
+  icon: string;
+};
 
 export type OriginOption = Pick<BaseOrigin, "id" | "name">;
 

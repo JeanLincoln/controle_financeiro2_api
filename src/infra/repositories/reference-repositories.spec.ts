@@ -107,18 +107,23 @@ describe("TypeOrmCategoryRepository", () => {
     await expect(sut.findByIds([category.id])).resolves.toEqual([category]);
 
     const data = CREATE_OR_UPDATE_CATEGORY_MOCK;
-    await expect(sut.create(USER_MOCK, data)).resolves.toEqual({
+    const input = { ...data, id: 99, transactions: [] };
+    await expect(sut.create(USER_MOCK, input)).resolves.toEqual({
       id: category.id
     });
-    expect(orm.create).toHaveBeenCalledWith(
-      expect.objectContaining({ ...data, user: USER_MOCK })
-    );
+    expect(orm.create).toHaveBeenCalledWith({
+      ...data,
+      user: USER_MOCK,
+      createdAt: expect.any(Date),
+      updatedAt: expect.any(Date)
+    });
     expect(orm.save).toHaveBeenCalledWith(category);
-    await sut.update(category.id, userId, data);
-    expect(orm.update).toHaveBeenCalledWith(
-      category.id,
-      expect.objectContaining({ ...data, user: { id: userId } })
-    );
+    await sut.update(category.id, userId, input);
+    expect(orm.update).toHaveBeenCalledWith(category.id, {
+      ...data,
+      user: { id: userId },
+      updatedAt: expect.any(Date)
+    });
     await sut.delete(category.id);
     await sut.deleteByUserId(userId);
     expect(orm.delete.mock.calls).toEqual([
@@ -184,16 +189,21 @@ describe("TypeOrmOriginRepository", () => {
     );
 
     const data = CREATE_OR_UPDATE_ORIGIN_MOCK;
-    await sut.create(userId, data);
-    expect(orm.create).toHaveBeenCalledWith(
-      expect.objectContaining({ ...data, user: { id: userId } })
-    );
+    const input = { ...data, id: 99, transactions: [] };
+    await sut.create(userId, input);
+    expect(orm.create).toHaveBeenCalledWith({
+      ...data,
+      user: { id: userId },
+      createdAt: expect.any(Date),
+      updatedAt: expect.any(Date)
+    });
     expect(orm.save).toHaveBeenCalledWith(ORIGIN_MOCK);
-    await sut.update(id, userId, data);
-    expect(orm.update).toHaveBeenCalledWith(
-      id,
-      expect.objectContaining({ ...data, user: { id: userId } })
-    );
+    await sut.update(id, userId, input);
+    expect(orm.update).toHaveBeenCalledWith(id, {
+      ...data,
+      user: { id: userId },
+      updatedAt: expect.any(Date)
+    });
     await sut.delete(id);
     expect(orm.delete).toHaveBeenCalledWith(id);
   });
@@ -278,16 +288,21 @@ describe("TypeOrmSubCategoryRepository", () => {
     await expect(sut.findById(id)).resolves.toBe(subCategory);
     await expect(sut.findByIds([id])).resolves.toEqual([subCategory]);
     const data = CREATE_SUB_CATEGORY_MOCK;
-    await sut.create(categoryId, data);
-    expect(orm.create).toHaveBeenCalledWith(
-      expect.objectContaining({ ...data, category: { id: categoryId } })
-    );
+    const input = { ...data, id: 99, transactions: [] };
+    await sut.create(categoryId, input);
+    expect(orm.create).toHaveBeenCalledWith({
+      ...data,
+      category: { id: categoryId },
+      createdAt: expect.any(Date),
+      updatedAt: expect.any(Date)
+    });
     expect(orm.save).toHaveBeenCalledWith(subCategory);
-    await sut.update(id, categoryId, data);
-    expect(orm.update).toHaveBeenCalledWith(
-      id,
-      expect.objectContaining({ ...data, category: { id: categoryId } })
-    );
+    await sut.update(id, categoryId, input);
+    expect(orm.update).toHaveBeenCalledWith(id, {
+      ...data,
+      category: { id: categoryId },
+      updatedAt: expect.any(Date)
+    });
     orm.delete.mockResolvedValueOnce({ affected: 1 });
     await expect(
       sut.delete({ subCategoryId: id, categoryId: subCategory.categoryId })

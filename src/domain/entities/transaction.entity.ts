@@ -39,7 +39,7 @@ export class Transaction {
     length: 255,
     nullable: true
   })
-  description: string;
+  description: string | null;
 
   @Column({
     type: "enum",

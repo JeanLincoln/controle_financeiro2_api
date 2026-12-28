@@ -87,10 +87,13 @@ export class TypeOrmOriginRepository implements OriginRepository {
 
   async create(
     userId: number,
-    origin: CreateOrUpdateAllOriginProps
+    { name, description, color, icon }: CreateOrUpdateAllOriginProps
   ): Promise<void> {
     const originInstance = this.originRepository.create({
-      ...origin,
+      name,
+      description,
+      color,
+      icon,
       user: { id: userId },
       createdAt: new Date(),
       updatedAt: new Date()
@@ -101,10 +104,13 @@ export class TypeOrmOriginRepository implements OriginRepository {
   async update(
     id: number,
     userId: number,
-    origin: CreateOrUpdateAllOriginProps
+    { name, description, color, icon }: CreateOrUpdateAllOriginProps
   ): Promise<void> {
     await this.originRepository.update(id, {
-      ...origin,
+      name,
+      description,
+      color,
+      icon,
       user: { id: userId },
       updatedAt: new Date()
     });

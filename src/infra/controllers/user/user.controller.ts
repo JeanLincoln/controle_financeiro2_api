@@ -15,7 +15,7 @@ import {
 import { CreateUserUseCase } from "@use-cases/user/create/create.use-case";
 import { CreateUserDto } from "./dto/create.dto";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
-import { userBodyValidationPipe } from "@infra/config/http-validation";
+import { strictBodyValidationPipe } from "@infra/config/http-validation";
 import {
   ApiBadRequestResponse,
   ApiCookieAuth,
@@ -53,7 +53,7 @@ export class UserController {
   @ApiBadRequestResponse({ description: "Invalid data or unknown fields." })
   async create(
     @Res({ passthrough: true }) Res: Response,
-    @Body(userBodyValidationPipe) createUserDto: CreateUserDto
+    @Body(strictBodyValidationPipe) createUserDto: CreateUserDto
   ) {
     return this.createUserUseCase.execute(createUserDto, Res);
   }
@@ -84,7 +84,7 @@ export class UserController {
   })
   async update(
     @Req() req: AuthenticatedRequest,
-    @Body(userBodyValidationPipe) updateUserDto: UpdateUserDto
+    @Body(strictBodyValidationPipe) updateUserDto: UpdateUserDto
   ) {
     return this.updateUserUseCase.execute(req.user, updateUserDto);
   }

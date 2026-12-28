@@ -10,7 +10,10 @@ import { TransactionType } from "@domain/entities/transaction.entity";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { OriginRepository } from "@domain/repositories/origin.repository";
 import { SubCategoryRepository } from "@domain/repositories/sub-category.repository";
-import { TransactionRepository } from "@domain/repositories/transaction.repository";
+import {
+  InstallmentScope,
+  TransactionRepository
+} from "@domain/repositories/transaction.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { createHttpValidationPipe } from "@infra/config/http-validation";
 import { SwaggerConfig } from "@infra/config/swagger/swagger.config";
@@ -476,6 +479,119 @@ describe("API routes", () => {
     }
   );
 
+  const catalogWrites = [
+    ["categories", "/categories", `/categories/${category.id}`],
+    ["origins", "/origin", `/origin/${ORIGIN_MOCK.id}`],
+    [
+      "subCategories",
+      `/sub-categories/${category.id}`,
+      `/sub-categories/${category.id}/${subCategory.id}`
+    ]
+  ] as const;
+
+  it.each(catalogWrites)(
+    "rejects unknown fields and invalid values before writing %s",
+    async (catalog, createPath, updatePath) => {
+      const repository = context.fixtures![catalog];
+      const create = jest.spyOn(repository, "create");
+      const update = jest.spyOn(repository, "update");
+      const client = request(context.app!.getHttpServer());
+      const invalidFields = [
+        { id: 2, userId: USER_MOCK_2.id },
+        { user: { id: USER_MOCK_2.id } },
+        { categoryId: otherCategory.id, category: { id: otherCategory.id } },
+        { transactions: [] },
+        { name: 123 },
+        { name: "a".repeat(101) },
+        { description: { text: "Descrição" } },
+        { color: undefined },
+        { color: null },
+        { color: "" },
+        { color: false },
+        { color: "#aabbccdd" },
+        { icon: undefined },
+        { icon: null },
+        { icon: "" },
+        { icon: 123 },
+        { icon: "a".repeat(256) }
+      ];
+
+      for (const fields of invalidFields) {
+        const body = { ...appearance, ...fields };
+        await client
+          .post(createPath)
+          .set("Cookie", context.cookie!)
+          .send(body)
+          .expect(400);
+        await client
+          .put(updatePath)
+          .set("Cookie", context.cookie!)
+          .send(body)
+          .expect(400);
+      }
+
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(catalogWrites)(
+    "accepts the form fields and a nullable description when writing %s",
+    async (catalog, createPath, updatePath) => {
+      const repository = context.fixtures![catalog];
+      const create = jest.spyOn(repository, "create");
+      const update = jest.spyOn(repository, "update");
+      const client = request(context.app!.getHttpServer());
+      const formBody = { ...appearance, description: "" };
+      const updatedBody = { ...appearance, description: null };
+
+      await client
+        .post(createPath)
+        .set("Cookie", context.cookie!)
+        .send(formBody)
+        .expect(201);
+      await client
+        .put(updatePath)
+        .set("Cookie", context.cookie!)
+        .send(updatedBody)
+        .expect(200);
+
+      expect(create.mock.lastCall?.at(-1)).toEqual(formBody);
+      expect(update.mock.lastCall?.at(-1)).toEqual(updatedBody);
+    }
+  );
+
+  it("uses the category from the path and rejects a destination owned by someone else", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { subCategories } = context.fixtures!;
+    const create = jest.spyOn(subCategories, "create");
+    const update = jest.spyOn(subCategories, "update");
+
+    await client
+      .post(`/sub-categories/${otherCategory.id}`)
+      .set("Cookie", context.cookie!)
+      .send(appearance)
+      .expect(403);
+    await client
+      .put(`/sub-categories/${otherCategory.id}/${subCategory.id}`)
+      .set("Cookie", context.cookie!)
+      .send(appearance)
+      .expect(403);
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+
+    await client
+      .put(`/sub-categories/${category.id}/${subCategory.id}`)
+      .set("Cookie", context.cookie!)
+      .send(appearance)
+      .expect(200);
+    expect(update).toHaveBeenCalledWith(
+      subCategory.id,
+      category.id,
+      appearance
+    );
+  });
+
   it("accepts cent-sized installments and rejects a total below one cent per installment", async () => {
     const client = request(context.app!.getHttpServer());
     const create = jest.spyOn(
@@ -571,6 +687,71 @@ describe("API routes", () => {
       .set("Cookie", context.cookie!)
       .expect(204);
     expect(remove).toHaveBeenCalledWith({ transaction });
+  });
+
+  it("preserves explicit false query flags and a nullable description when editing installments", async () => {
+    const { transactions } = context.fixtures!;
+    const installment = {
+      ...transaction,
+      installmentGroupId: 1,
+      installmentNumber: 1
+    };
+    jest.spyOn(transactions, "findById").mockResolvedValueOnce(installment);
+    const update = jest.spyOn(transactions, "updateInstallments");
+
+    await request(context.app!.getHttpServer())
+      .put(transactionPath)
+      .set("Cookie", context.cookie!)
+      .query({
+        scope: InstallmentScope.ALL,
+        changeAmount: "false",
+        changeDate: "false"
+      })
+      .send({
+        ...transactionInput,
+        description: null,
+        transactionDate: "2025-01-31T00:00:00.000Z"
+      })
+      .expect(200);
+
+    expect(update).toHaveBeenCalledWith({
+      userId: USER_MOCK.id,
+      transaction: installment,
+      relations: transactionRelations,
+      data: { ...transactionData, description: null },
+      options: {
+        scope: InstallmentScope.ALL,
+        changeAmount: false,
+        changeDate: false
+      }
+    });
+  });
+
+  it.each([
+    { userId: USER_MOCK_2.id },
+    { originId: true },
+    { categoriesIds: [true] },
+    { subCategoriesIds: "1" },
+    { name: 123 }
+  ])("rejects invalid transaction body %o before writing", async (fields) => {
+    const client = request(context.app!.getHttpServer());
+    const { transactions } = context.fixtures!;
+    const create = jest.spyOn(transactions, "create");
+    const update = jest.spyOn(transactions, "update");
+    const body = { ...transactionInput, ...fields };
+
+    await client
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({ ...body, idempotencyKey })
+      .expect(400);
+    await client
+      .put(transactionPath)
+      .set("Cookie", context.cookie!)
+      .send(body)
+      .expect(400);
+    expect(create).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it.each(["get", "put", "delete"] as const)(
