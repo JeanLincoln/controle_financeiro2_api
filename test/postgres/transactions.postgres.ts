@@ -12,9 +12,11 @@ import {
   TransactionType
 } from "@domain/entities/transaction.entity";
 import { User } from "@domain/entities/user.entity";
+import { FinancialCommandConflictError } from "@domain/repositories/financial-command-receipt";
+import { executeWithFinancialReceipt } from "@infra/repositories/common/financial-command-receipt";
 import {
   CreateInstallmentsParams,
-  TransactionCreationConflictError,
+  TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
@@ -31,6 +33,7 @@ import {
   openDisposableDataSource
 } from "./disposable-data-source";
 import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
+import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
 
 const firstDate = "2025-01-31";
 const amount = 10.01;
@@ -59,7 +62,10 @@ async function createPurchaseFixture({
       amount,
       transactionDate: new Date(firstDate)
     },
-    request: { key: randomUUID(), payloadHash: "purchase-fixture" },
+    request: {
+      key: randomUUID(),
+      normalizedPayload: JSON.stringify({ amount, firstDate })
+    },
     schedule: installmentSchedule({ total: amount, count: 2, firstDate })
   };
 }
@@ -101,7 +107,7 @@ async function countPurchaseRows({
     `SELECT
        (SELECT COUNT(*) FROM transaction_installment_groups WHERE user_id = $1)::int AS purchases,
        (SELECT COUNT(*) FROM transactions WHERE user_id = $1)::int AS installments,
-       (SELECT COUNT(*) FROM transaction_creation_requests WHERE user_id = $1)::int AS receipts`,
+       (SELECT COUNT(*) FROM financial_command_receipts WHERE user_id = $1)::int AS receipts`,
     [userId]
   );
   return counts;
@@ -177,6 +183,55 @@ describe("application schema on PostgreSQL", () => {
       },
       { column_name: "updated_at", data_type: "timestamp with time zone" }
     ]);
+  });
+
+  it("preserves an existing receipt and its composite key when renaming the table", async () => {
+    const runner = dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      const migration = new RenameFinancialCommandReceipts1798489962037();
+      await migration.down(runner);
+
+      const { id: userId } = await runner.manager.save(
+        User,
+        registrationFixture()
+      );
+      const receipt = {
+        user_id: userId,
+        request_key: randomUUID(),
+        operation: "single",
+        payload_hash: "previous-format"
+      };
+      await runner.query(
+        `INSERT INTO transaction_creation_requests (user_id, request_key, operation, payload_hash)
+         VALUES ($1, $2, $3, $4)`,
+        [
+          receipt.user_id,
+          receipt.request_key,
+          receipt.operation,
+          receipt.payload_hash
+        ]
+      );
+      await migration.up(runner);
+
+      await expect(
+        runner.query(
+          `SELECT user_id, request_key, operation, payload_hash
+         FROM financial_command_receipts WHERE user_id = $1 AND request_key = $2`,
+          [userId, receipt.request_key]
+        )
+      ).resolves.toEqual([receipt]);
+      const table = await runner.getTable("financial_command_receipts");
+      expect(
+        table?.primaryColumns.map(({ name, type }) => [name, type])
+      ).toEqual([
+        ["user_id", "integer"],
+        ["request_key", "uuid"]
+      ]);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
   });
 
   it("loads the approved role catalog and preserves its IDs and grants when seeded again", async () => {
@@ -669,6 +724,145 @@ describe("application schema on PostgreSQL", () => {
     });
   });
 
+  it("keeps private duplicate confirmation separate from a replay by key", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const original = await repository.createInstallments(purchase);
+    const repeatedPurchase = {
+      ...purchase,
+      request: { ...purchase.request, key: randomUUID() }
+    };
+
+    await expect(
+      repository.createInstallments(repeatedPurchase)
+    ).rejects.toBeInstanceOf(TransactionDuplicateConfirmationError);
+    const confirmed = await repository.createInstallments({
+      ...repeatedPurchase,
+      confirmDuplicate: true
+    });
+    expect(confirmed.groupId).not.toBe(original.groupId);
+    await expect(
+      repository.createInstallments(repeatedPurchase)
+    ).resolves.toEqual(confirmed);
+  });
+
+  it("replays a financial command after a lost response only for the same authorized intent", async () => {
+    const user = await dataSource.manager.save(User, registrationFixture());
+    const denied = new Error("Group authorization revoked");
+    const authorizedGroups = new Set([7, 8]);
+    const authorize = async ({
+      manager,
+      groupId
+    }: {
+      manager: EntityManager;
+      groupId: number;
+    }) => {
+      expect(manager.queryRunner?.isTransactionActive).toBe(true);
+      if (!authorizedGroups.has(groupId)) throw denied;
+    };
+    const execute = jest.fn(async ({ manager }: { manager: EntityManager }) => {
+      const effect = await manager.save(Origin, {
+        user,
+        name: "Efeito do comando de teste"
+      });
+      return { effectId: effect.id };
+    });
+    const command = {
+      manager: dataSource.manager,
+      userId: user.id,
+      operation: "record_payment",
+      context: { scope: "GROUP" as const, groupId: 7, authorize },
+      request: {
+        key: randomUUID(),
+        normalizedPayload: JSON.stringify({ amount: 25 })
+      },
+      execute
+    };
+
+    await executeWithFinancialReceipt(command);
+    const effect = await dataSource.manager.findOneByOrFail(Origin, {
+      user: { id: user.id },
+      name: "Efeito do comando de teste"
+    });
+    await expect(executeWithFinancialReceipt(command)).resolves.toEqual({
+      effectId: effect.id
+    });
+
+    for (const changedIntent of [
+      { operation: "record_refund" },
+      { context: { ...command.context, groupId: 8 } },
+      {
+        request: {
+          ...command.request,
+          normalizedPayload: JSON.stringify({ amount: 26 })
+        }
+      }
+    ]) {
+      await expect(
+        executeWithFinancialReceipt({ ...command, ...changedIntent })
+      ).rejects.toBeInstanceOf(FinancialCommandConflictError);
+    }
+
+    authorizedGroups.delete(7);
+    await expect(executeWithFinancialReceipt(command)).rejects.toBe(denied);
+    expect(execute).toHaveBeenCalledTimes(1);
+
+    authorizedGroups.add(7);
+    const second = await executeWithFinancialReceipt({
+      ...command,
+      request: { ...command.request, key: randomUUID() }
+    });
+    expect(second.effectId).not.toBe(effect.id);
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it("rolls back command effects when the receipt insert fails", async () => {
+    const runner = dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      const { manager } = runner;
+      const user = await manager.save(User, registrationFixture());
+      const name = "Efeito do comando com recibo rejeitado";
+      const execute = jest.fn(
+        async ({ manager }: { manager: EntityManager }) => {
+          const effect = await manager.save(Origin, { user, name });
+          return { effectId: effect.id };
+        }
+      );
+      await runner.query(
+        "ALTER TABLE financial_command_receipts ADD CONSTRAINT c02f_reject_receipt CHECK (false) NOT VALID"
+      );
+
+      await expect(
+        executeWithFinancialReceipt({
+          manager,
+          userId: user.id,
+          operation: "record_payment",
+          context: { scope: "PRIVATE" },
+          request: {
+            key: randomUUID(),
+            normalizedPayload: JSON.stringify({ amount: 25 })
+          },
+          execute
+        })
+      ).rejects.toMatchObject({
+        driverError: { code: "23514", constraint: "c02f_reject_receipt" }
+      });
+      expect(execute).toHaveBeenCalledTimes(1);
+      await expect(
+        manager.findOneBy(Origin, { user: { id: user.id }, name })
+      ).resolves.toBeNull();
+      await expect(
+        runner.query(
+          "SELECT 1 FROM financial_command_receipts WHERE user_id = $1",
+          [user.id]
+        )
+      ).resolves.toEqual([]);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
   it("serializes two clients retrying the same purchase and returns one receipt", async () => {
     const purchase = await createPurchaseFixture({ dataSource });
     const gate = dataSource.createQueryRunner();
@@ -710,9 +904,12 @@ describe("application schema on PostgreSQL", () => {
     await expect(
       repository.createInstallments({
         ...purchase,
-        request: { ...purchase.request, payloadHash: "different-intent" }
+        request: {
+          ...purchase.request,
+          normalizedPayload: JSON.stringify({ amount: 12, firstDate })
+        }
       })
-    ).rejects.toBeInstanceOf(TransactionCreationConflictError);
+    ).rejects.toBeInstanceOf(FinancialCommandConflictError);
     await expect(
       countPurchaseRows({ dataSource, userId: purchase.userId })
     ).resolves.toEqual({

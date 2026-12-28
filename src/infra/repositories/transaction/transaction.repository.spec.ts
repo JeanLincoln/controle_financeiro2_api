@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { FinancialCommandConflictError } from "@domain/repositories/financial-command-receipt";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import {
@@ -7,7 +9,6 @@ import {
 import {
   InstallmentRepositoryError,
   InstallmentScope,
-  TransactionCreationConflictError,
   TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
@@ -21,11 +22,6 @@ const group = Object.assign(new TransactionInstallmentGroup(), {
   id: 4,
   ...owner
 });
-const receipt = {
-  operation: "single",
-  payload_hash: "same",
-  response_body: null
-};
 const input = {
   ...owner,
   relations: { origin: ORIGIN_MOCK, categories: [], subCategories: [] },
@@ -35,7 +31,29 @@ const input = {
     amount: 10,
     transactionDate: new Date("2025-01-31")
   },
-  request: { key: "AE1E46B1-F118-465D-B348-26F223D92CC5", payloadHash: "same" }
+  request: {
+    key: "AE1E46B1-F118-465D-B348-26F223D92CC5",
+    normalizedPayload: JSON.stringify({ amount: 10 })
+  }
+};
+
+function privatePayloadHash(operation: string): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        operation,
+        "PRIVATE",
+        null,
+        input.request.normalizedPayload
+      ])
+    )
+    .digest("hex");
+}
+
+const receipt = {
+  operation: "single",
+  payload_hash: privatePayloadHash("single"),
+  response_body: null
 };
 
 function setup() {
@@ -122,8 +140,14 @@ describe("TypeOrmTransactionRepository", () => {
       );
       expect(orm.save).not.toHaveBeenCalled();
       expect(manager.query).toHaveBeenLastCalledWith(
-        expect.stringContaining("INSERT INTO transaction_creation_requests"),
-        [1, input.request.key.toLowerCase(), "single", "same", null]
+        expect.stringContaining("INSERT INTO financial_command_receipts"),
+        [
+          1,
+          input.request.key.toLowerCase(),
+          "single",
+          privatePayloadHash("single"),
+          "null"
+        ]
       );
       expect(manager.save.mock.invocationCallOrder[0]).toBeLessThan(
         manager.query.mock.invocationCallOrder.at(-1)!
@@ -153,7 +177,7 @@ describe("TypeOrmTransactionRepository", () => {
           repository.createInstallments({
             ...input,
             data: { ...input.data, description },
-            request: { ...input.request, confirmDuplicate: true },
+            confirmDuplicate: true,
             schedule
           })
         ).resolves.toEqual(result);
@@ -176,8 +200,14 @@ describe("TypeOrmTransactionRepository", () => {
           )
         );
         expect(manager.query).toHaveBeenLastCalledWith(
-          expect.stringContaining("INSERT INTO transaction_creation_requests"),
-          [1, input.request.key.toLowerCase(), "installments", "same", result]
+          expect.stringContaining("INSERT INTO financial_command_receipts"),
+          [
+            1,
+            input.request.key.toLowerCase(),
+            "installments",
+            privatePayloadHash("installments"),
+            JSON.stringify(result)
+          ]
         );
         expect(manager.query).not.toHaveBeenCalledWith(
           expect.stringContaining("created_at >="),
@@ -198,7 +228,7 @@ describe("TypeOrmTransactionRepository", () => {
         const creation = repository.create(input);
         if (conflict) {
           await expect(creation).rejects.toBeInstanceOf(
-            TransactionCreationConflictError
+            FinancialCommandConflictError
           );
         } else {
           await expect(creation).resolves.toBeUndefined();
@@ -211,11 +241,14 @@ describe("TypeOrmTransactionRepository", () => {
     it("returns the original installment response without saving another schedule", async () => {
       const { repository, manager } = setup();
       const response = { groupId: 17, installmentsCount: 2 };
-      manager.query
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([
-          { ...receipt, operation: "installments", response_body: response }
-        ]);
+      manager.query.mockResolvedValueOnce([]).mockResolvedValueOnce([
+        {
+          ...receipt,
+          operation: "installments",
+          payload_hash: privatePayloadHash("installments"),
+          response_body: response
+        }
+      ]);
 
       await expect(
         repository.createInstallments({

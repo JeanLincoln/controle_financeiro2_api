@@ -1,3 +1,4 @@
+import { FinancialCommandConflictError } from "@domain/repositories/financial-command-receipt";
 import { ConflictException } from "@nestjs/common";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
@@ -7,7 +8,6 @@ import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import {
   CreateTransactionData,
-  TransactionCreationConflictError,
   TransactionRepository,
   TransactionDuplicateConfirmationError
 } from "@domain/repositories/transaction.repository";
@@ -100,26 +100,27 @@ describe("CreateTransactionUseCase", () => {
           data: fields,
           request: expect.objectContaining({
             key,
-            payloadHash: expect.any(String)
+            normalizedPayload: expect.any(String)
           })
         }
       ]
     });
   });
 
-  it("stops before persistence when a requested category is missing", async () => {
+  it("rejects a retry before consulting its receipt if access to a category is lost", async () => {
     const { categoryRepository, transactionRepository, create } = setupTest();
-    jest.mocked(categoryRepository.findByIds).mockResolvedValue([]);
     const save = jest.spyOn(transactionRepository, "create");
+    await create({ input: transaction });
+    jest.mocked(categoryRepository.findByIds).mockResolvedValue([]);
 
     await expect(create({ input: transaction })).rejects.toMatchObject({
       status: 404,
       response: { message: "Some categories were not found, please try again" }
     });
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("uses a stable hash for retries and hashes changed payloads differently", async () => {
+  it("uses the same normalized intent for retries and distinguishes changed payloads", async () => {
     const { transactionRepository, create } = setupTest();
 
     const repositoryCreate = jest.spyOn(transactionRepository, "create");
@@ -131,14 +132,19 @@ describe("CreateTransactionUseCase", () => {
       input: { ...transaction, amount: 101, idempotencyKey: key }
     });
     const [first, repeat, changed] = repositoryCreate.mock.calls;
-    expect(first[0].request).toEqual({ key, payloadHash: expect.any(String) });
-    expect(repeat[0].request.payloadHash).toBe(first[0].request.payloadHash);
-    expect(changed[0].request.payloadHash).not.toBe(
-      first[0].request.payloadHash
+    expect(first[0].request).toEqual({
+      key,
+      normalizedPayload: expect.any(String)
+    });
+    expect(repeat[0].request.normalizedPayload).toBe(
+      first[0].request.normalizedPayload
+    );
+    expect(changed[0].request.normalizedPayload).not.toBe(
+      first[0].request.normalizedPayload
     );
   });
 
-  it("hashes an omitted description and an explicit null identically", async () => {
+  it("normalizes an omitted description and an explicit null identically", async () => {
     const { transactionRepository, create } = setupTest();
 
     const repositoryCreate = jest.spyOn(transactionRepository, "create");
@@ -155,10 +161,12 @@ describe("CreateTransactionUseCase", () => {
     });
 
     const [first, repeat] = repositoryCreate.mock.calls;
-    expect(first[0].request.payloadHash).toEqual(repeat[0].request.payloadHash);
+    expect(first[0].request.normalizedPayload).toEqual(
+      repeat[0].request.normalizedPayload
+    );
   });
 
-  it("keeps the same hash when the association order changes", async () => {
+  it("normalizes the association order", async () => {
     const {
       transactionRepository,
       categoryRepository,
@@ -189,7 +197,9 @@ describe("CreateTransactionUseCase", () => {
     });
 
     const [first, repeat] = repositoryCreate.mock.calls;
-    expect(repeat[0].request.payloadHash).toBe(first[0].request.payloadHash);
+    expect(repeat[0].request.normalizedPayload).toBe(
+      first[0].request.normalizedPayload
+    );
   });
 
   it("routes installment creation to the same repository and computes its schedule", async () => {
@@ -211,8 +221,8 @@ describe("CreateTransactionUseCase", () => {
     ).resolves.toEqual({ groupId: 10, installmentsCount: 3 });
     const [{ request, schedule }] = installment.mock.calls[0];
     expect(request.key).toBe(key);
-    expect(request.payloadHash).not.toBe(
-      single.mock.calls[0][0].request.payloadHash
+    expect(request.normalizedPayload).not.toBe(
+      single.mock.calls[0][0].request.normalizedPayload
     );
     expect(schedule).toEqual([
       {
@@ -273,7 +283,7 @@ describe("CreateTransactionUseCase", () => {
     });
   });
 
-  it("forwards confirmation with the same hash and key", async () => {
+  it("forwards confirmation separately from the receipt intent", async () => {
     const { transactionRepository, create } = setupTest();
 
     const repositoryCreate = jest.spyOn(transactionRepository, "create");
@@ -286,19 +296,17 @@ describe("CreateTransactionUseCase", () => {
       }
     });
 
-    const [{ data: fields, request: confirmation }] =
+    const [{ data: fields, request, confirmDuplicate }] =
       repositoryCreate.mock.calls[1];
     expect(fields).not.toHaveProperty("confirmDuplicate");
-    expect(confirmation).toEqual({
-      ...repositoryCreate.mock.calls[0][0].request,
-      confirmDuplicate: true
-    });
+    expect(request).toEqual(repositoryCreate.mock.calls[0][0].request);
+    expect(confirmDuplicate).toBe(true);
   });
 
   it("maps a reused key with different data to conflict", async () => {
     const { transactionRepository, create } = setupTest();
 
-    const error = new TransactionCreationConflictError();
+    const error = new FinancialCommandConflictError();
     jest.spyOn(transactionRepository, "create").mockRejectedValue(error);
 
     const creation = create({ input: transaction });

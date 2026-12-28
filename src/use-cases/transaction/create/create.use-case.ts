@@ -1,14 +1,15 @@
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
 import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
-import { createHash } from "node:crypto";
+import {
+  FinancialCommandConflictError,
+  FinancialCommandRequest
+} from "@domain/repositories/financial-command-receipt";
 import {
   CreateTransactionData,
   CreateTransactionFields,
   CreateTransactionParams,
   InstallmentCreateResult,
-  TransactionCreationConflictError,
-  TransactionCreationRequest,
   ScheduledInstallment,
   TransactionDuplicateConfirmationError,
   TransactionRelationIds,
@@ -42,7 +43,6 @@ interface BuildCreationRequestParams {
   data: CreateTransactionFields;
   relations: TransactionRelations;
   key: string;
-  confirmDuplicate?: boolean;
   count?: number;
 }
 
@@ -84,7 +84,6 @@ export class CreateTransactionUseCase {
         data,
         relations,
         key: idempotencyKey,
-        confirmDuplicate,
         count: installments?.count
       });
       if (installments) {
@@ -93,6 +92,7 @@ export class CreateTransactionUseCase {
           relations,
           data,
           request,
+          confirmDuplicate,
           count: installments.count
         });
       }
@@ -101,7 +101,8 @@ export class CreateTransactionUseCase {
         userId,
         relations,
         data,
-        request
+        request,
+        confirmDuplicate
       });
     } catch (error) {
       this.handleCreationError({ error });
@@ -113,6 +114,7 @@ export class CreateTransactionUseCase {
     relations,
     data,
     request,
+    confirmDuplicate,
     count
   }: CreateTransactionInstallmentsParams): Promise<InstallmentCreateResult> {
     const schedule = this.buildInstallmentSchedule({
@@ -126,6 +128,7 @@ export class CreateTransactionUseCase {
       relations,
       data,
       request,
+      confirmDuplicate,
       schedule
     });
   }
@@ -153,7 +156,7 @@ export class CreateTransactionUseCase {
         code: error.code
       });
     }
-    if (error instanceof TransactionCreationConflictError) {
+    if (error instanceof FinancialCommandConflictError) {
       throw new ConflictException({ message: error.message });
     }
     throw error;
@@ -163,9 +166,8 @@ export class CreateTransactionUseCase {
     data,
     relations,
     key,
-    confirmDuplicate,
     count
-  }: BuildCreationRequestParams): TransactionCreationRequest {
+  }: BuildCreationRequestParams): FinancialCommandRequest {
     const { origin, categories, subCategories } = relations;
     const payload = {
       name: data.name,
@@ -178,9 +180,6 @@ export class CreateTransactionUseCase {
       categoriesIds: categories.map(({ id }) => id).sort((a, b) => a - b),
       subCategoriesIds: subCategories.map(({ id }) => id).sort((a, b) => a - b)
     };
-    const payloadHash = createHash("sha256")
-      .update(JSON.stringify(payload))
-      .digest("hex");
-    return { key, payloadHash, confirmDuplicate };
+    return { key, normalizedPayload: JSON.stringify(payload) };
   }
 }

@@ -13,11 +13,13 @@ import { CreateTransactionInstallments1789683249745 } from "../../typeorm/migrat
 import { UseTimestamptzForTransactionAudit1796947200000 } from "../../typeorm/migrations/1796947200000-use-timestamptz-for-transaction-audit";
 import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
 import { CreatePlatformAuthorizationAudit1797853656389 } from "../../typeorm/migrations/1797853656389-create-platform-authorization-audit";
+import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
 
 function setup() {
   const schema = new Map<string, Table>();
   const operations = {
     query: jest.fn().mockResolvedValue([{ timezone: "'UTC'" }]),
+    renameTable: jest.fn().mockResolvedValue(undefined),
     createTable: jest.fn(async (table: Table) => {
       schema.set(table.name, table);
     }),
@@ -46,6 +48,19 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("renames the receipt table in both directions", async () => {
+    const { runner, operations } = setup();
+    const migration = new RenameFinancialCommandReceipts1798489962037();
+
+    await migration.up(runner);
+    await migration.down(runner);
+
+    expect(operations.renameTable.mock.calls).toEqual([
+      ["transaction_creation_requests", "financial_command_receipts"],
+      ["financial_command_receipts", "transaction_creation_requests"]
+    ]);
+  });
+
   it("creates a restricted platform audit procedure and drops it before its table", async () => {
     const { runner, operations, schema } = setup();
     const migration = new CreatePlatformAuthorizationAudit1797853656389();

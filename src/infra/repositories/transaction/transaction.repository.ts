@@ -4,6 +4,7 @@ import {
   Transaction,
   TransactionType
 } from "@domain/entities/transaction.entity";
+import { FinancialCommandRequest } from "@domain/repositories/financial-command-receipt";
 import {
   CreateInstallmentsParams,
   CreateTransactionParams,
@@ -14,8 +15,6 @@ import {
   InstallmentGroupResult,
   InstallmentRepositoryError,
   InstallmentSelectionParams,
-  TransactionCreationConflictError,
-  TransactionCreationRequest,
   TransactionDuplicateConfirmationError,
   TransactionFindAllToRepositoryParams,
   TransactionGraphDataPoint,
@@ -40,34 +39,25 @@ import {
   In,
   Repository
 } from "typeorm";
+import { executeWithFinancialReceipt } from "../common/financial-command-receipt";
 import { sortQuery } from "../common/queries/sort.query";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
 
 type CreationOperation = "single" | "installments";
 
-interface CreateWithReceiptParams<T> {
+interface CreateWithReceiptParams<Result> {
   userId: number;
   operation: CreationOperation;
-  request: TransactionCreationRequest;
-  create: (params: { manager: EntityManager }) => Promise<T>;
-}
-
-interface CreationReceipt<T> {
-  operation: CreationOperation;
-  payload_hash: string;
-  response_body: T;
-}
-
-interface ReplayReceiptParams<T> {
-  receipt: CreationReceipt<T>;
-  operation: CreationOperation;
-  payloadHash: string;
+  request: FinancialCommandRequest;
+  confirmDuplicate?: boolean;
+  create: (params: { manager: EntityManager }) => Promise<Result>;
 }
 
 interface CheckRecentCreationParams {
   manager: EntityManager;
   userId: number;
-  request: TransactionCreationRequest;
+  payloadHash: string;
+  confirmDuplicate?: boolean;
 }
 
 interface SelectInstallmentsForWriteParams extends InstallmentSelectionParams {
@@ -85,12 +75,14 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     userId,
     relations,
     data,
-    request
+    request,
+    confirmDuplicate
   }: CreateTransactionParams): Promise<void> {
     await this.createWithReceipt({
       userId,
       operation: "single",
       request,
+      confirmDuplicate,
       create: async ({ manager }) => {
         const transaction = manager.create(Transaction, {
           name: data.name,
@@ -114,12 +106,14 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     relations,
     data,
     request,
+    confirmDuplicate,
     schedule
   }: CreateInstallmentsParams): Promise<InstallmentCreateResult> {
     return this.createWithReceipt({
       userId,
       operation: "installments",
       request,
+      confirmDuplicate,
       create: async ({ manager }) => {
         const group = await manager.save(
           manager.create(TransactionInstallmentGroup, {
@@ -152,70 +146,37 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     });
   }
 
-  private async createWithReceipt<T extends InstallmentCreateResult | null>({
+  private createWithReceipt<Result extends InstallmentCreateResult | null>({
     userId,
     operation,
     request,
+    confirmDuplicate,
     create
-  }: CreateWithReceiptParams<T>): Promise<T> {
-    const requestKey = request.key.toLowerCase();
-
-    return this.transactionRepository.manager.transaction(
-      "READ COMMITTED",
-      async (manager) => {
-        await manager.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [
+  }: CreateWithReceiptParams<Result>): Promise<Result> {
+    return executeWithFinancialReceipt({
+      manager: this.transactionRepository.manager,
+      userId,
+      operation,
+      context: { scope: "PRIVATE" },
+      request,
+      execute: async ({ manager, payloadHash }) => {
+        await this.checkRecentCreation({
+          manager,
           userId,
-          requestKey
-        ]);
-        const [receipt] = await manager.query<CreationReceipt<T>[]>(
-          `SELECT operation, payload_hash, response_body
-           FROM transaction_creation_requests
-           WHERE user_id = $1 AND request_key = $2`,
-          [userId, requestKey]
-        );
-        if (receipt) {
-          return this.replayReceipt({
-            receipt,
-            operation,
-            payloadHash: request.payloadHash
-          });
-        }
-
-        await this.checkRecentCreation({ manager, userId, request });
-
-        const response = await create({ manager });
-        await manager.query(
-          `INSERT INTO transaction_creation_requests
-             (user_id, request_key, operation, payload_hash, response_body, created_at)
-           VALUES ($1, $2, $3, $4, $5, statement_timestamp())`,
-          [userId, requestKey, operation, request.payloadHash, response]
-        );
-        return response;
+          payloadHash,
+          confirmDuplicate
+        });
+        return create({ manager });
       }
-    );
-  }
-
-  private replayReceipt<T>({
-    receipt,
-    operation,
-    payloadHash
-  }: ReplayReceiptParams<T>): T {
-    if (
-      receipt.operation !== operation ||
-      receipt.payload_hash !== payloadHash
-    ) {
-      throw new TransactionCreationConflictError();
-    }
-    return receipt.response_body;
+    });
   }
 
   private async checkRecentCreation({
     manager,
     userId,
-    request
+    payloadHash,
+    confirmDuplicate
   }: CheckRecentCreationParams): Promise<void> {
-    const { payloadHash, confirmDuplicate } = request;
-
     await manager.query(
       "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))",
       [payloadHash, userId]
@@ -223,7 +184,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     if (confirmDuplicate) return;
 
     const [match] = await manager.query(
-      `SELECT 1 FROM transaction_creation_requests
+      `SELECT 1 FROM financial_command_receipts
        WHERE user_id = $1 AND payload_hash = $2
          AND created_at >= statement_timestamp() - $3::int * interval '1 second'
        LIMIT 1`,

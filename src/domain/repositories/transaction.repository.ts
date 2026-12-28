@@ -12,6 +12,7 @@ import {
   TransactionType
 } from "@domain/entities/transaction.entity";
 import { SortParams } from "@domain/entities/common/sort.entity";
+import { FinancialCommandRequest } from "./financial-command-receipt";
 
 export const MAX_TRANSACTION_ID = 2_147_483_647;
 export const DUPLICATE_TRANSACTION_WINDOW_SECONDS = 60;
@@ -149,18 +150,6 @@ export class InstallmentRepositoryError extends Error {
   }
 }
 
-export interface TransactionCreationRequest {
-  key: string;
-  payloadHash: string;
-  confirmDuplicate?: boolean;
-}
-
-export class TransactionCreationConflictError extends Error {
-  constructor() {
-    super("Esta chave já foi usada com outros dados.");
-  }
-}
-
 export class TransactionDuplicateConfirmationError extends Error {
   readonly code = "TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED";
 
@@ -190,7 +179,8 @@ export interface CreateTransactionParams {
   userId: number;
   relations: TransactionRelations;
   data: CreateTransactionFields;
-  request: TransactionCreationRequest;
+  request: FinancialCommandRequest;
+  confirmDuplicate?: boolean;
 }
 
 export interface CreateInstallmentsParams extends CreateTransactionParams {

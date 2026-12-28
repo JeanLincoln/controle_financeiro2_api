@@ -288,11 +288,11 @@
                 </tr>
                 <tr>
                   <th scope="row">
-                    <code>transaction_creation_requests</code>
+                    <code>financial_command_receipts</code>
                   </th>
                   <td>
-                    Usuário, UUID da requisição, modo, hash do conteúdo e dados
-                    da resposta original.
+                    Usuário, UUID da requisição, operação, hash da intenção e
+                    dados da resposta original.
                   </td>
                   <td>
                     Permite reconhecer uma tentativa repetida após falha de rede
@@ -422,10 +422,10 @@ Content-Type: application/json
               e encaminha as entidades carregadas para a gravação.
             </li>
             <li>
-              O caso de uso calcula um hash SHA-256 do conteúdo da criação e
-              gera o cronograma quando há parcelamento. Os IDs de categorias e
-              subcategorias são ordenados para que a ordem em que chegam não
-              altere o hash.
+              O caso de uso normaliza os dados da criação e gera o cronograma
+              quando há parcelamento. Os IDs de categorias e subcategorias são
+              ordenados. O recibo usa um hash que inclui esses dados, a
+              operação e o contexto.
             </li>
             <li>
               O repositório padroniza o UUID em minúsculas e usa a chave com o
@@ -441,8 +441,9 @@ Content-Type: application/json
           <dl>
             <dt>Outra compra tem exatamente os mesmos dados</dt>
             <dd>
-              Com uma nova chave, o back verifica se o usuário concluiu um
-              cadastro idêntico nos últimos 60 segundos. Se encontrar, devolve
+              Na criação privada com uma nova chave, a API verifica se o
+              usuário concluiu um cadastro idêntico nos últimos 60 segundos.
+              Se encontrar, devolve
               <code>TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED</code> com
               status <code>409</code>. Ao clicar em
               <strong>Criar mesmo assim</strong>, o front reenvia a mesma chave
@@ -470,6 +471,11 @@ Content-Type: application/json
               gere outro UUID.
             </dd>
           </dl>
+          <p>
+            Recibos do formato anterior ao C02f mantêm suas chaves reservadas
+            e devolvem <code>409</code> se forem reenviados. A migration
+            renomeia a tabela, preservando os registros existentes.
+          </p>
         </section>
         <section id="consultar">
           <h2>Consultar parcelas e totais</h2>

@@ -18,9 +18,9 @@ Cada parcela é uma transação, vinculada a `transaction_installment_groups`. T
 
 O UUID `idempotencyKey` é obrigatório no corpo JSON para criar uma transação avulsa ou parcelada. Uma chave ausente ou inválida retorna `400 Bad Request`. Depois de validar o corpo, o caso de uso carrega a origem, as categorias e as subcategorias informadas e verifica se pertencem ao usuário autenticado. Essa verificação ocorre antes de consultar o recibo sob lock. Uma associação excluída retorna `404 Not Found`, inclusive em um reenvio. Uma associação de outro usuário retorna `403 Forbidden`.
 
-A tabela `transaction_creation_requests` usa o mesmo escopo por usuário para os dois modos. Com as associações válidas, o mesmo pedido autenticado reproduz a resposta original. Reusar a chave com outro valor, número de parcelas ou modo retorna `409 Conflict`. O recibo permanece após a exclusão do lançamento, impedindo recriação em reenvios atrasados. Para uma nova criação intencional, use outro UUID. O lançamento e o recibo são gravados na mesma transação de banco.
+A tabela `financial_command_receipts` usa a chave composta pelo usuário e pelo UUID. O recibo identifica os dados normalizados, a operação e o contexto privado ou de grupo. Com as associações válidas, o mesmo pedido autenticado reproduz a resposta original. Reusar a chave com outro valor, número de parcelas, modo ou contexto retorna `409 Conflict`. O recibo permanece após a exclusão do lançamento, impedindo recriação em reenvios atrasados. Para uma nova criação intencional, use outro UUID. O lançamento e o recibo são gravados na mesma transação de banco.
 
-Para uma chave nova, a API procura nos recibos um cadastro concluído pelo mesmo usuário e com os mesmos dados nos últimos 60 segundos. Quando existe um, responde `409` com o código `TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED` e aguarda confirmação. Ao escolher **Criar mesmo assim**, o cliente reenvia o mesmo corpo e UUID com `confirmDuplicate: true`. O recibo é gravado ao concluir a criação, e reenvios devolvem a resposta original mesmo fora da janela de 60 segundos.
+Na criação privada com uma chave nova, a API procura nos recibos um cadastro concluído pelo mesmo usuário e com os mesmos dados nos últimos 60 segundos. Quando existe um, responde `409` com o código `TRANSACTION_DUPLICATE_CONFIRMATION_REQUIRED` e aguarda confirmação. Ao escolher **Criar mesmo assim**, o cliente reenvia o mesmo corpo e UUID com `confirmDuplicate: true`. O recibo é gravado ao concluir a criação, e reenvios devolvem a resposta original mesmo fora da janela de 60 segundos.
 
 `GET /transaction/installments/:groupId?page=1&limit=12` retorna `group`, `currentTotalAmount`, `remainingCount`, `data` e `pagination` no padrão existente. A paginação aceita até 50 registros. Grupo de outro usuário retorna 404.
 
@@ -42,6 +42,8 @@ O gráfico em `GET /dashboard/transaction-graph` recebe `startDate` e `endDate` 
 4. Verificar as criações avulsa e parcelada, a paginação do grupo e o dashboard.
 
 A migration de parcelamento converte `transaction_date` para `timestamptz`. A migration `1796947200000-use-timestamptz-for-transaction-audit.ts` faz o mesmo com `created_at` e `updated_at`. O processo da API e as sessões PostgreSQL da API e do executor de migrations usam UTC. O rollback do primeiro lançamento deve partir de um par de versões da API e do front com o mesmo contrato de transações. O `down` da migration de parcelamento remove vínculos e recibos e se destina a bases descartáveis quando esses dados podem ser perdidos.
+
+A migration `1798489962037-rename-financial-command-receipts.ts` renomeia a tabela mantendo as linhas e a chave primária. A nova comparação de intenção vale para recibos gravados pelo C02f em diante. A API retorna `409` ao receber uma chave de um recibo gravado no formato anterior. Aplique a migration e ative a versão correspondente da API na mesma janela de publicação.
 
 ## Validação
 
