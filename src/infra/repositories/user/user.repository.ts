@@ -5,6 +5,7 @@ import {
   UserWithAllPropsParams,
   UserWithoutPassword
 } from "@domain/repositories/user.repository";
+import { provisionDefaultPaymentMethods } from "@infra/repositories/payment-method/provision-default-payment-methods";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
@@ -88,6 +89,7 @@ export class TypeOrmUserRepository implements UserRepository {
       if (!assignment) {
         throw new Error("The platform user role is missing from the catalog.");
       }
+      await provisionDefaultPaymentMethods({ manager, userId: id });
     });
   }
 

@@ -1,14 +1,16 @@
 import { INestApplication } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { Test } from "@nestjs/testing";
-import { DataSource } from "typeorm";
+import { DataSource, QueryFailedError, type Repository } from "typeorm";
 import * as request from "supertest";
 import { ConfigModule } from "@nestjs/config";
 import { BcryptCryptographyAdapter } from "@infra/integrations/cryptography/cryptography.integration";
+import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { PlatformPermission } from "@domain/entities/platform-permission";
 import { TransactionType } from "@domain/entities/transaction.entity";
 import { CategoryRepository } from "@domain/repositories/category.repository";
 import { OriginRepository } from "@domain/repositories/origin.repository";
+import { PaymentMethodRepository } from "@domain/repositories/payment-method.repository";
 import { SubCategoryRepository } from "@domain/repositories/sub-category.repository";
 import {
   InstallmentScope,
@@ -21,6 +23,8 @@ import { TransactionModule } from "@infra/modules/transaction/transaction.module
 import { DashboardModule } from "@infra/modules/dashboard/dashboard.module";
 import { DatabaseModule } from "@infra/modules/database/database.module";
 import { HealthModule } from "@infra/modules/health/health.module";
+import { PaymentMethodModule } from "@infra/modules/payment-method/payment-method.module";
+import { TypeOrmPaymentMethodRepository } from "@infra/repositories/payment-method/payment-method.repository";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
@@ -98,6 +102,16 @@ describe("API routes", () => {
       new SubCategoryRepositoryStub();
     const transactions: TransactionRepository = new TransactionRepositoryStub();
     const users: UserRepository = new UserRepositoryStub();
+    const paymentMethodOrm = {
+      findAndCount: jest.fn(),
+      findOne: jest.fn(),
+      save: jest.fn(),
+      update: jest.fn(),
+      existsBy: jest.fn()
+    };
+    const paymentMethods = new TypeOrmPaymentMethodRepository(
+      paymentMethodOrm as unknown as Repository<PaymentMethod>
+    );
     jest
       .spyOn(categories, "findByIds")
       .mockImplementation(async (ids) =>
@@ -156,6 +170,7 @@ describe("API routes", () => {
           load: [() => ({ JWT_SECRET: "test-signing-key-only" })]
         }),
         TransactionModule,
+        PaymentMethodModule,
         DashboardModule,
         HealthModule
       ]
@@ -168,6 +183,7 @@ describe("API routes", () => {
           { provide: DataSource, useValue: database },
           { provide: CategoryRepository, useValue: categories },
           { provide: OriginRepository, useValue: origins },
+          { provide: PaymentMethodRepository, useValue: paymentMethods },
           { provide: SubCategoryRepository, useValue: subCategories },
           { provide: TransactionRepository, useValue: transactions },
           { provide: UserRepository, useValue: users }
@@ -176,6 +192,7 @@ describe("API routes", () => {
           DataSource,
           CategoryRepository,
           OriginRepository,
+          PaymentMethodRepository,
           SubCategoryRepository,
           TransactionRepository,
           UserRepository
@@ -194,6 +211,7 @@ describe("API routes", () => {
       categories,
       subCategories,
       origins,
+      paymentMethodOrm,
       users
     };
   }
@@ -255,6 +273,10 @@ describe("API routes", () => {
     await client.get("/health").expect(503, { status: "error" });
     const doc = await client.get("/api-json").expect(200);
     expect(doc.body.paths["/transaction"].post).toBeDefined();
+    expect(doc.body.paths["/payment-methods"].post).toBeDefined();
+    expect(
+      doc.body.paths["/payment-methods/{paymentMethodId}"].put.responses["200"]
+    ).toBeDefined();
     expect(doc.body.paths["/auth/me"].get).toBeDefined();
     expect(doc.body.paths["/users"].get).toBeUndefined();
   });
@@ -428,6 +450,239 @@ describe("API routes", () => {
       expect(users.findByEmail).not.toHaveBeenCalled();
     }
   );
+
+  const paymentMethodsUrl = "/payment-methods";
+  const paymentMethod = { id: 12, name: "Pix", isActive: true };
+  const paymentMethodUrl = `${paymentMethodsUrl}/${paymentMethod.id}`;
+
+  it("lists only the authenticated user's active methods by default and can include archived methods", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { findAndCount } = context.fixtures!.paymentMethodOrm;
+    const archived = { id: 13, name: "Boleto", isActive: false };
+    await client.get(paymentMethodsUrl).expect(401);
+
+    findAndCount.mockResolvedValueOnce([[paymentMethod], 3]);
+    const activePage = await client
+      .get(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .query({ page: 2, limit: 1 })
+      .expect(200);
+    expect(activePage.body).toMatchObject({
+      data: [paymentMethod],
+      pagination: { page: 2, limit: 1, total: 3 }
+    });
+    expect(findAndCount).toHaveBeenLastCalledWith({
+      where: { userId: USER_MOCK.id, isActive: true },
+      select: { id: true, name: true, isActive: true },
+      order: { name: "ASC", id: "ASC" },
+      skip: 1,
+      take: 1
+    });
+
+    findAndCount.mockResolvedValueOnce([[archived, paymentMethod], 2]);
+    const fullPage = await client
+      .get(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .query({ includeArchived: "true" })
+      .expect(200);
+    expect(fullPage.body.data).toEqual([archived, paymentMethod]);
+    expect(findAndCount).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { userId: USER_MOCK.id }
+      })
+    );
+
+    findAndCount.mockResolvedValueOnce([[], 0]);
+    await client
+      .get(paymentMethodsUrl)
+      .set("Cookie", context.otherCookie!)
+      .query({ includeArchived: "false" })
+      .expect(200);
+    expect(findAndCount).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { userId: USER_MOCK_2.id, isActive: true }
+      })
+    );
+
+    await client
+      .get(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .query({ includeArchived: "yes" })
+      .expect(400);
+    expect(findAndCount).toHaveBeenCalledTimes(3);
+  });
+
+  it("creates a private method from the name and reads it by ID, including after archive", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { save, findOne } = context.fixtures!.paymentMethodOrm;
+    save.mockResolvedValueOnce({
+      ...paymentMethod,
+      userId: USER_MOCK.id,
+      defaultCode: null
+    });
+
+    await client
+      .post(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "  Pix  " })
+      .expect(201, paymentMethod);
+    expect(save).toHaveBeenCalledWith({ name: "Pix", userId: USER_MOCK.id });
+
+    const archived = { ...paymentMethod, isActive: false };
+    findOne.mockResolvedValueOnce(archived);
+    await client
+      .get(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .expect(200, archived);
+    expect(findOne).toHaveBeenCalledWith({
+      where: { id: paymentMethod.id, userId: USER_MOCK.id },
+      select: { id: true, name: true, isActive: true }
+    });
+  });
+
+  it.each([
+    {},
+    { name: null },
+    { name: "  " },
+    { name: 5 },
+    { name: "a".repeat(101) },
+    { name: "Pix", userId: USER_MOCK_2.id },
+    { name: "Pix", isActive: false },
+    { name: "Pix", defaultCode: "PIX" }
+  ])("rejects invalid create and update method fields: %o", async (body) => {
+    const client = request(context.app!.getHttpServer());
+    await client
+      .post(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .send(body)
+      .expect(400);
+    await client
+      .put(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .send(body)
+      .expect(400);
+    const { save, update } = context.fixtures!.paymentMethodOrm;
+    expect(save).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("renames an active method and returns a conflict for an occupied name", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { save, update } = context.fixtures!.paymentMethodOrm;
+    const duplicateName = new QueryFailedError(
+      "write method",
+      [],
+      Object.assign(new Error("duplicate payment method name"), {
+        code: "23505",
+        constraint: "uq_payment_methods_active_name"
+      })
+    );
+    update
+      .mockResolvedValueOnce({ affected: 1 })
+      .mockRejectedValueOnce(duplicateName);
+    save.mockRejectedValueOnce(duplicateName);
+
+    await client
+      .put(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "Transferência" })
+      .expect(200, "");
+    expect(update).toHaveBeenCalledWith(
+      { id: paymentMethod.id, userId: USER_MOCK.id, isActive: true },
+      { name: "Transferência" }
+    );
+    await client
+      .put(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "Cartão de crédito" })
+      .expect(409);
+    await client
+      .post(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "Pix" })
+      .expect(409);
+
+    save.mockRejectedValueOnce(new Error("database unavailable"));
+    await client
+      .post(paymentMethodsUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "Boleto" })
+      .expect(500);
+  });
+
+  it("archives an owned method with a repeatable response and prevents editing an archived method", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { update, existsBy } = context.fixtures!.paymentMethodOrm;
+    update
+      .mockResolvedValueOnce({ affected: 1 })
+      .mockResolvedValueOnce({ affected: 0 })
+      .mockResolvedValueOnce({ affected: 0 });
+    existsBy.mockResolvedValueOnce(true);
+
+    await client
+      .delete(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .expect(204);
+    expect(update).toHaveBeenCalledWith(
+      { id: paymentMethod.id, userId: USER_MOCK.id, isActive: true },
+      { isActive: false }
+    );
+    await client
+      .delete(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .expect(204);
+    expect(existsBy).toHaveBeenCalledWith({
+      id: paymentMethod.id,
+      userId: USER_MOCK.id
+    });
+    await client
+      .put(paymentMethodUrl)
+      .set("Cookie", context.cookie!)
+      .send({ name: "Outro nome" })
+      .expect(404);
+  });
+
+  it("returns 404 for another user's method on read, rename or archive", async () => {
+    const client = request(context.app!.getHttpServer());
+    const { findOne, update, existsBy } = context.fixtures!.paymentMethodOrm;
+    findOne.mockResolvedValueOnce(null);
+    update
+      .mockResolvedValueOnce({ affected: 0 })
+      .mockResolvedValueOnce({ affected: 0 });
+    existsBy.mockResolvedValueOnce(false);
+    const otherMethod = { id: paymentMethod.id, userId: USER_MOCK_2.id };
+    const otherActiveMethod = { ...otherMethod, isActive: true };
+
+    await client
+      .get(paymentMethodUrl)
+      .set("Cookie", context.otherCookie!)
+      .expect(404);
+    await client
+      .put(paymentMethodUrl)
+      .set("Cookie", context.otherCookie!)
+      .send({ name: "Cartão" })
+      .expect(404);
+    await client
+      .delete(paymentMethodUrl)
+      .set("Cookie", context.otherCookie!)
+      .expect(404);
+    expect(findOne).toHaveBeenCalledWith(
+      expect.objectContaining({ where: otherMethod })
+    );
+    expect(update).toHaveBeenNthCalledWith(1, otherActiveMethod, {
+      name: "Cartão"
+    });
+    expect(update).toHaveBeenNthCalledWith(2, otherActiveMethod, {
+      isActive: false
+    });
+    expect(existsBy).toHaveBeenCalledWith(otherMethod);
+
+    await client
+      .get(`${paymentMethodsUrl}/0`)
+      .set("Cookie", context.cookie!)
+      .expect(400);
+    expect(findOne).toHaveBeenCalledTimes(1);
+  });
 
   const dateRange = "startDate=2025-01-01&endDate=2025-01-31";
   const sort = "sortBy=name&sortOrder=ASC";

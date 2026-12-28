@@ -1,6 +1,7 @@
 import { DataSource } from "typeorm";
 import { Category } from "./category.entity";
 import { Origin } from "./origin.entity";
+import { PaymentMethod } from "./payment-method.entity";
 import { SubCategory } from "./sub-category.entity";
 import { TransactionInstallmentGroup } from "./transaction-installment-group.entity";
 import { Transaction } from "./transaction.entity";
@@ -16,6 +17,7 @@ describe("financial entity mappings", () => {
   const entities = [
     Category,
     Origin,
+    PaymentMethod,
     SubCategory,
     Transaction,
     TransactionInstallmentGroup,
@@ -47,6 +49,16 @@ describe("financial entity mappings", () => {
       transaction.findRelationWithPropertyPath("installmentGroup")
         ?.inverseEntityMetadata.target
     ).toBe(TransactionInstallmentGroup);
+  });
+
+  it("maps personal payment methods to a required owner", () => {
+    const method = database.getMetadata(PaymentMethod);
+    const owner = method.findRelationWithPropertyPath("user");
+    expect(owner?.inverseEntityMetadata.target).toBe(User);
+    expect(owner?.isNullable).toBe(false);
+    expect(owner?.joinColumns.map(({ databaseName }) => databaseName)).toEqual([
+      "user_id"
+    ]);
   });
 
   it.each([

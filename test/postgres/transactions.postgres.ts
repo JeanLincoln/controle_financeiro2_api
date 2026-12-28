@@ -7,6 +7,7 @@ import { Category } from "@domain/entities/category.entity";
 import { PlatformPermission } from "@domain/entities/platform-permission";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { Origin } from "@domain/entities/origin.entity";
+import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import {
   Transaction,
@@ -21,6 +22,8 @@ import {
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { TypeOrmCategoryRepository } from "@infra/repositories/category/category.repository";
+import { TypeOrmPaymentMethodRepository } from "@infra/repositories/payment-method/payment-method.repository";
+import { provisionDefaultPaymentMethods } from "@infra/repositories/payment-method/provision-default-payment-methods";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
 import { TypeOrmUserRepository } from "@infra/repositories/user/user.repository";
 import { JwtIntegration } from "@infra/integrations/jwt/jwt.integration";
@@ -482,6 +485,166 @@ describe("application schema on PostgreSQL", () => {
         driverError: { code: "23514", constraint: "c02c_test_no_grants" }
       });
       await expect(users.findByEmail(input.email)).resolves.toBeNull();
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+  it("keeps the payment method entity in sync with the migrated schema", async () => {
+    const { upQueries } = await dataSource.driver.createSchemaBuilder().log();
+    const paymentMethodChanges = upQueries
+      .map(({ query }) => query)
+      .filter((query) => /\bpayment_methods\b/.test(query));
+
+    expect(paymentMethodChanges).toEqual([]);
+  });
+
+  it("provisions personal defaults and preserves renamed and archived methods on replay", async () => {
+    const users = new TypeOrmUserRepository(dataSource.getRepository(User));
+    const methods = dataSource.getRepository(PaymentMethod);
+    const catalog = new TypeOrmPaymentMethodRepository(methods);
+    const owner = registrationFixture();
+    const otherOwner = registrationFixture();
+    await users.createWithPlatformUserRole(owner);
+    await users.createWithPlatformUserRole(otherOwner);
+    const user = await dataSource
+      .getRepository(User)
+      .findOneByOrFail({ email: owner.email });
+    const other = await dataSource
+      .getRepository(User)
+      .findOneByOrFail({ email: otherOwner.email });
+
+    const { data: defaults, total } = await catalog.findAll({
+      userId: user.id,
+      includeArchived: false,
+      skip: 0,
+      take: 10
+    });
+    expect(total).toBe(5);
+    expect(defaults.map(({ name }) => name)).toEqual([
+      "Cartão de crédito",
+      "Cartão de débito",
+      "Dinheiro",
+      "Pix",
+      "Vale-alimentação"
+    ]);
+    expect(defaults.every(({ isActive }) => isActive)).toBe(true);
+    const pix = await methods.findOneByOrFail({
+      userId: user.id,
+      defaultCode: "PIX"
+    });
+    const credit = await methods.findOneByOrFail({
+      userId: user.id,
+      defaultCode: "CREDIT_CARD"
+    });
+    const pixReference = { userId: user.id, paymentMethodId: pix.id };
+
+    await expect(
+      catalog.create({ userId: user.id, name: "Pix" })
+    ).resolves.toBeNull();
+    await expect(
+      catalog.update({
+        userId: user.id,
+        paymentMethodId: credit.id,
+        name: "Pix"
+      })
+    ).resolves.toBe("nameTaken");
+    await expect(
+      catalog.update({
+        userId: user.id,
+        paymentMethodId: credit.id,
+        name: "Crédito pessoal"
+      })
+    ).resolves.toBe("updated");
+    await expect(catalog.archive(pixReference)).resolves.toBe(true);
+    await expect(catalog.archive(pixReference)).resolves.toBe(true);
+    const replacement = await catalog.create({ userId: user.id, name: "Pix" });
+    expect(replacement).toEqual({
+      id: expect.any(Number),
+      name: "Pix",
+      isActive: true
+    });
+    expect(replacement?.id).not.toBe(pix.id);
+
+    await dataSource.transaction((manager) =>
+      provisionDefaultPaymentMethods({ manager, userId: user.id })
+    );
+    await expect(catalog.findById(pixReference)).resolves.toEqual({
+      id: pix.id,
+      name: "Pix",
+      isActive: false
+    });
+    await expect(
+      catalog.findById({ userId: user.id, paymentMethodId: credit.id })
+    ).resolves.toEqual({
+      id: credit.id,
+      name: "Crédito pessoal",
+      isActive: true
+    });
+    await expect(
+      catalog.findAll({
+        userId: user.id,
+        includeArchived: false,
+        skip: 0,
+        take: 10
+      })
+    ).resolves.toMatchObject({
+      total: 5,
+      data: expect.arrayContaining([replacement])
+    });
+    await expect(
+      catalog.findAll({
+        userId: user.id,
+        includeArchived: true,
+        skip: 0,
+        take: 10
+      })
+    ).resolves.toMatchObject({ total: 6 });
+
+    const otherReference = { userId: other.id, paymentMethodId: pix.id };
+    await expect(catalog.findById(otherReference)).resolves.toBeNull();
+    await expect(
+      catalog.update({ ...otherReference, name: "Outro" })
+    ).resolves.toBe("notFound");
+    await expect(catalog.archive(otherReference)).resolves.toBe(false);
+    const otherCatalog = await catalog.findAll({
+      userId: other.id,
+      includeArchived: true,
+      skip: 0,
+      take: 10
+    });
+    expect(otherCatalog.total).toBe(5);
+    expect(otherCatalog.data.map(({ name }) => name)).toEqual(
+      defaults.map(({ name }) => name)
+    );
+    expect(otherCatalog.data.map(({ id }) => id)).not.toContain(pix.id);
+  });
+
+  it("rolls back the new user and platform role if provisioning the personal catalog fails", async () => {
+    const runner = dataSource.createQueryRunner();
+    await runner.startTransaction();
+    try {
+      const users = new TypeOrmUserRepository(
+        runner.manager.getRepository(User)
+      );
+      const before = await runner.query(
+        "SELECT COUNT(*)::int AS count FROM user_roles"
+      );
+      await runner.query(
+        "ALTER TABLE payment_methods ADD CONSTRAINT c02h_test_reject_methods CHECK (false) NOT VALID"
+      );
+      const input = registrationFixture();
+
+      await expect(
+        users.createWithPlatformUserRole(input)
+      ).rejects.toMatchObject({
+        driverError: { code: "23514", constraint: "c02h_test_reject_methods" }
+      });
+      await expect(users.findByEmail(input.email)).resolves.toBeNull();
+      await expect(
+        runner.query("SELECT COUNT(*)::int AS count FROM user_roles")
+      ).resolves.toEqual(before);
     } finally {
       await runner.rollbackTransaction();
       await runner.release();

@@ -1,4 +1,7 @@
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
+import { PaymentMethod } from "@domain/entities/payment-method.entity";
+import { PaymentMethodRepository } from "@domain/repositories/payment-method.repository";
+import { TypeOrmPaymentMethodRepository } from "@infra/repositories/payment-method/payment-method.repository";
 import { Module } from "@nestjs/common";
 import { TypeOrmUserRepository } from "../../repositories/user/user.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
@@ -25,7 +28,8 @@ import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/tr
       SubCategory,
       Origin,
       Transaction,
-      TransactionInstallmentGroup
+      TransactionInstallmentGroup,
+      PaymentMethod
     ])
   ],
   providers: [
@@ -48,6 +52,10 @@ import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/tr
     {
       useClass: TypeOrmTransactionRepository,
       provide: TransactionRepository
+    },
+    {
+      useClass: TypeOrmPaymentMethodRepository,
+      provide: PaymentMethodRepository
     }
   ],
   exports: [
@@ -55,7 +63,8 @@ import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/tr
     CategoryRepository,
     SubCategoryRepository,
     OriginRepository,
-    TransactionRepository
+    TransactionRepository,
+    PaymentMethodRepository
   ]
 })
 export class DatabaseModule {}

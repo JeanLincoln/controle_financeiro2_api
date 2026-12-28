@@ -369,7 +369,7 @@ describe("TypeOrmUserRepository", () => {
     });
   });
 
-  it("creates the user and inserts only the platform user role in the same transaction", async () => {
+  it("creates the user, platform role and default payment methods in the same transaction", async () => {
     const { repository, orm } = setup<User>({ entity: USER_MOCK });
     const manager = {
       save: jest.fn().mockResolvedValue(USER_MOCK),
@@ -387,9 +387,15 @@ describe("TypeOrmUserRepository", () => {
       createdAt: expect.any(Date),
       updatedAt: expect.any(Date)
     });
-    expect(manager.query).toHaveBeenCalledWith(
+    expect(manager.query).toHaveBeenNthCalledWith(
+      1,
       expect.stringContaining("INSERT INTO user_roles"),
       [userId, "PLATFORM_USER"]
+    );
+    expect(manager.query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("ON CONFLICT (user_id, default_code) DO NOTHING"),
+      [userId]
     );
     expect(orm.save).not.toHaveBeenCalled();
 

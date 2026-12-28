@@ -10,6 +10,7 @@ import { DashboardModule } from "../dashboard/dashboard.module";
 import { DatabaseModule } from "../database/database.module";
 import { HealthModule } from "../health/health.module";
 import { OriginModule } from "../origin/origin.module";
+import { PaymentMethodModule } from "../payment-method/payment-method.module";
 import { SubCategoryModule } from "../sub-category/sub-category.module";
 import { TransactionModule } from "../transaction/transaction.module";
 import { UserModule } from "../user/user.module";
@@ -48,6 +49,7 @@ import { UserModule } from "../user/user.module";
     CategoryModule,
     SubCategoryModule,
     OriginModule,
+    PaymentMethodModule,
     TransactionModule,
     DashboardModule
   ]

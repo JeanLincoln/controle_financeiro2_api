@@ -14,6 +14,7 @@ import { UseTimestamptzForTransactionAudit1796947200000 } from "../../typeorm/mi
 import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
 import { CreatePlatformAuthorizationAudit1797853656389 } from "../../typeorm/migrations/1797853656389-create-platform-authorization-audit";
 import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
+import { CreatePaymentMethodsTable1798491571857 } from "../../typeorm/migrations/1798491571857-create-payment-methods-table";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -48,6 +49,27 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("creates the private method catalog and drops it on rollback", async () => {
+    const { runner, schema, operations } = setup();
+    const migration = new CreatePaymentMethodsTable1798491571857();
+
+    await migration.up(runner);
+    const table = schema.get("payment_methods");
+    expect(table?.foreignKeys[0]).toMatchObject({
+      columnNames: ["user_id"],
+      referencedTableName: "users"
+    });
+    expect(table?.uniques[0]?.columnNames).toEqual(["user_id", "default_code"]);
+    expect(table?.indices[0]).toMatchObject({
+      columnNames: ["user_id", "name"],
+      where: "is_active = true",
+      isUnique: true
+    });
+
+    await migration.down(runner);
+    expect(operations.dropTable).toHaveBeenCalledWith("payment_methods");
+  });
+
   it("renames the receipt table in both directions", async () => {
     const { runner, operations } = setup();
     const migration = new RenameFinancialCommandReceipts1798489962037();
