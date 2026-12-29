@@ -44,6 +44,7 @@ import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migra
 import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
 
 import { AddPaymentMethodAppearance1798566200523 } from "../../typeorm/migrations/1798566200523-add-payment-method-appearance";
+import { AddPrivateCategoryHierarchy1798583541366 } from "../../typeorm/migrations/1798583541366-add-private-category-hierarchy";
 
 const fallbackPaymentAppearance = { color: "#6b7280", icon: "Wallet" };
 const firstDate = "2025-01-31";
@@ -178,6 +179,246 @@ describe("application schema on PostgreSQL", () => {
 
   afterAll(async () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
+  });
+
+  it("adds the hierarchy over existing categories without changing legacy links", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const { groupId } = await repository.createInstallments(purchase);
+    const { id: transactionId } = await dataSource
+      .getRepository(Transaction)
+      .findOneByOrFail({ installmentGroupId: groupId, installmentNumber: 1 });
+    const runner = dataSource.createQueryRunner();
+    const migration = new AddPrivateCategoryHierarchy1798583541366();
+    await runner.startTransaction();
+    try {
+      await migration.down(runner);
+      const [category] = await runner.manager.query<{ id: number }[]>(
+        `INSERT INTO categories (user_id, name, description)
+         VALUES ($1, '  Saúde   da Família  ', 'Descrição original')
+         RETURNING id`,
+        [purchase.userId]
+      );
+      await runner.query(
+        "INSERT INTO sub_categories (category_id, name) VALUES ($1, 'Consultas')",
+        [category.id]
+      );
+      await runner.query(
+        "INSERT INTO transactions_categories (transaction_id, category_id) VALUES ($1, $2)",
+        [transactionId, category.id]
+      );
+      await migration.up(runner);
+
+      await expect(
+        runner.manager.getRepository(Category).findOneOrFail({
+          where: { id: category.id },
+          select: {
+            id: true,
+            name: true,
+            description: true,
+            normalizedName: true,
+            parentId: true,
+            archivedAt: true
+          },
+          relations: { subCategories: true, transactions: true }
+        })
+      ).resolves.toMatchObject({
+        name: "  Saúde   da Família  ",
+        description: "Descrição original",
+        normalizedName: "saude da familia",
+        parentId: null,
+        archivedAt: null,
+        subCategories: [{ name: "Consultas" }],
+        transactions: [{ id: transactionId }]
+      });
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+  it("enforces normalized names only among active roots or active siblings of the same owner", async () => {
+    const users = dataSource.getRepository(User);
+    const owner = await users.save(registrationFixture());
+    const otherOwner = await users.save(registrationFixture());
+    const categories = dataSource.getRepository(Category);
+    const root = await categories.save({
+      userId: owner.id,
+      name: "Café da manhã"
+    });
+    const otherRoot = await categories.save({
+      userId: owner.id,
+      name: "Trabalho"
+    });
+    const equivalent = "  CAFE  DA MANHA  ";
+
+    await expect(
+      categories.save({ userId: owner.id, name: equivalent })
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23505",
+        constraint: "uq_categories_active_root_name"
+      }
+    });
+    await expect(
+      categories.save({ userId: otherOwner.id, name: equivalent })
+    ).resolves.toMatchObject({ name: equivalent });
+    const child = await categories.save({
+      userId: owner.id,
+      name: "Merceária",
+      parentId: root.id
+    });
+    const sameName = { userId: owner.id, name: "mercearia" };
+    await expect(
+      categories.save({ ...sameName, parentId: root.id })
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23505",
+        constraint: "uq_categories_active_sibling_name"
+      }
+    });
+    await expect(
+      categories.save({ ...sameName, parentId: otherRoot.id })
+    ).resolves.toMatchObject({
+      parentId: otherRoot.id
+    });
+    await expect(
+      categories.update(child.id, {
+        normalizedName: "outro",
+        name: " MERCEARIA "
+      })
+    ).resolves.toMatchObject({ affected: 1 });
+
+    await categories.update(child.id, { archivedAt: new Date(firstDate) });
+    await categories.save({ ...sameName, parentId: root.id });
+    await expect(
+      categories.update(child.id, { archivedAt: null })
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23505",
+        constraint: "uq_categories_active_sibling_name"
+      }
+    });
+  });
+
+  it("supports multiple levels and rejects a parent from another owner or the category itself", async () => {
+    const users = dataSource.getRepository(User);
+    const owner = await users.save(registrationFixture());
+    const otherOwner = await users.save(registrationFixture());
+    const categories = dataSource.getRepository(Category);
+    const root = await categories.save({ userId: owner.id, name: "Saúde" });
+    const child = await categories.save({
+      userId: owner.id,
+      parentId: root.id,
+      name: "Consultas"
+    });
+    const grandchild = await categories.save({
+      userId: owner.id,
+      parentId: child.id,
+      name: "Clínicas"
+    });
+    const leaf = await categories.save({
+      userId: owner.id,
+      parentId: grandchild.id,
+      name: "Retorno"
+    });
+
+    await expect(
+      categories.findOneOrFail({
+        where: { id: leaf.id },
+        relations: { parent: { parent: { parent: true } } }
+      })
+    ).resolves.toMatchObject({
+      parent: {
+        id: grandchild.id,
+        parent: { id: child.id, parent: { id: root.id } }
+      }
+    });
+    await expect(
+      categories.update(root.id, { parentId: root.id })
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23514",
+        constraint: "ck_categories_parent_not_self"
+      }
+    });
+    await expect(
+      categories.save({
+        userId: otherOwner.id,
+        parentId: leaf.id,
+        name: "Outra conta"
+      })
+    ).rejects.toMatchObject({
+      driverError: { code: "23503", constraint: "fk_categories_parent_owner" }
+    });
+    await expect(categories.delete(root.id)).rejects.toMatchObject({
+      driverError: { code: "23503", constraint: "fk_categories_parent_owner" }
+    });
+  });
+
+  it("rejects duplicate category links and protects linked categories when deleting", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const categories = dataSource.getRepository(Category);
+    const category = await categories.save({
+      userId: purchase.userId,
+      name: "Compras"
+    });
+    const { groupId } = await repository.createInstallments({
+      ...purchase,
+      relations: { ...purchase.relations, categories: [category] }
+    });
+    const transactions = dataSource.getRepository(Transaction);
+    const installments = await transactions.findBy({
+      installmentGroupId: groupId
+    });
+    await expect(
+      dataSource.query(
+        "INSERT INTO transactions_categories (transaction_id, category_id) VALUES ($1, $2)",
+        [installments[0].id, category.id]
+      )
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23505",
+        constraint: "uq_transactions_categories_pair"
+      }
+    });
+    await expect(categories.delete(category.id)).rejects.toMatchObject({
+      driverError: { code: "23503", table: "transactions_categories" }
+    });
+    await transactions.delete({ installmentGroupId: groupId });
+    await expect(categories.delete(category.id)).resolves.toMatchObject({
+      affected: 1
+    });
+  });
+
+  it("preserves private account deletion with categories linked to transactions", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const categories = dataSource.getRepository(Category);
+    const root = await categories.save({
+      userId: purchase.userId,
+      name: "Casa"
+    });
+    const child = await categories.save({
+      userId: purchase.userId,
+      parentId: root.id,
+      name: "Contas"
+    });
+    const { groupId } = await repository.createInstallments({
+      ...purchase,
+      relations: { ...purchase.relations, categories: [child] }
+    });
+    const users = new TypeOrmUserRepository(dataSource.getRepository(User));
+
+    await users.delete(purchase.userId);
+
+    await expect(users.findById(purchase.userId)).resolves.toBeNull();
+    await expect(categories.countBy({ userId: purchase.userId })).resolves.toBe(
+      0
+    );
+    await expect(
+      dataSource
+        .getRepository(Transaction)
+        .countBy({ installmentGroupId: groupId })
+    ).resolves.toBe(0);
   });
 
   it("preserves an omitted category description and clears it on explicit null", async () => {

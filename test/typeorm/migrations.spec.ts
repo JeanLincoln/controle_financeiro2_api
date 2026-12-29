@@ -17,6 +17,7 @@ import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migra
 import { CreatePaymentMethodsTable1798491571857 } from "../../typeorm/migrations/1798491571857-create-payment-methods-table";
 import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
 import { AddPaymentMethodAppearance1798566200523 } from "../../typeorm/migrations/1798566200523-add-payment-method-appearance";
+import { AddPrivateCategoryHierarchy1798583541366 } from "../../typeorm/migrations/1798583541366-add-private-category-hierarchy";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -38,6 +39,7 @@ function setup() {
       schema.get(name)?.removeForeignKey(key);
     }),
     createIndex: jest.fn().mockResolvedValue(undefined),
+    createIndices: jest.fn().mockResolvedValue(undefined),
     dropIndex: jest.fn().mockResolvedValue(undefined),
     createCheckConstraint: jest.fn().mockResolvedValue(undefined),
     dropCheckConstraint: jest.fn().mockResolvedValue(undefined),
@@ -53,6 +55,52 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("reverses the private category hierarchy and restores the original category FK", async () => {
+    const { runner, schema, operations } = setup();
+    const pivot = "transactions_categories";
+    await new CreateTransactionsCategoriesTable1750014355131().up(runner);
+    const foreignKey = () =>
+      schema
+        .get(pivot)
+        ?.foreignKeys.find(
+          ({ columnNames }) => columnNames[0] === "category_id"
+        );
+    const originalName = foreignKey()?.name;
+    const migration = new AddPrivateCategoryHierarchy1798583541366();
+
+    await migration.up(runner);
+    expect(foreignKey()).toMatchObject({
+      name: originalName,
+      onDelete: "RESTRICT"
+    });
+    expect(operations.createUniqueConstraint).toHaveBeenCalledWith(
+      pivot,
+      expect.objectContaining({
+        columnNames: ["transaction_id", "category_id"]
+      })
+    );
+
+    await migration.down(runner);
+    expect(foreignKey()).toMatchObject({
+      name: originalName,
+      onDelete: "CASCADE"
+    });
+    expect(operations.dropColumns).toHaveBeenCalledWith("categories", [
+      "parent_id",
+      "archived_at",
+      "normalized_name"
+    ]);
+  });
+
+  it("stops if the category FK is missing from the transaction pivot", async () => {
+    const { runner } = setup();
+    const migration = new AddPrivateCategoryHierarchy1798583541366();
+
+    await expect(migration.down(runner)).rejects.toThrow(
+      "Foreign key transactions_categories.category_id not found"
+    );
+  });
+
   it("adds required payment method appearance and rolls back only those columns", async () => {
     const { runner, operations } = setup();
     const migration = new AddPaymentMethodAppearance1798566200523();

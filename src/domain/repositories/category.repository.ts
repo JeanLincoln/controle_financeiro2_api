@@ -11,9 +11,9 @@ import {
 import { TransactionType } from "@domain/entities/transaction.entity";
 import { User } from "@domain/entities/user.entity";
 
-export type BaseCategory = Omit<
+export type BaseCategory = Pick<
   Category,
-  "transactions" | "user" | "subCategories"
+  "id" | "name" | "description" | "color" | "icon" | "createdAt" | "updatedAt"
 >;
 
 export type CreateOrUpdateAllCategoryProps = {

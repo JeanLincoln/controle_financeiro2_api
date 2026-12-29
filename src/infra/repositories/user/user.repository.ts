@@ -1,4 +1,5 @@
 import { User } from "@domain/entities/user.entity";
+import { Transaction } from "@domain/entities/transaction.entity";
 import {
   BaseCreateOrUpdateUserProps,
   UserRepository,
@@ -114,6 +115,16 @@ export class TypeOrmUserRepository implements UserRepository {
   }
 
   async delete(id: number): Promise<void> {
-    await this.userRepository.delete(id);
+    await this.userRepository.manager.transaction(async (manager) => {
+      const user = await manager.findOne(User, {
+        where: { id },
+        select: { id: true },
+        lock: { mode: "pessimistic_write" }
+      });
+      if (!user) return;
+
+      await manager.delete(Transaction, { userId: id });
+      await manager.delete(User, id);
+    });
   }
 }

@@ -1,7 +1,10 @@
 import { Category } from "@domain/entities/category.entity";
 import { Origin } from "@domain/entities/origin.entity";
 import { SubCategory } from "@domain/entities/sub-category.entity";
-import { TransactionType } from "@domain/entities/transaction.entity";
+import {
+  Transaction,
+  TransactionType
+} from "@domain/entities/transaction.entity";
 import { User } from "@domain/entities/user.entity";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
 import { CategoriesSortableFieldsEnum } from "@domain/repositories/category.repository";
@@ -405,7 +408,7 @@ describe("TypeOrmUserRepository", () => {
     );
   });
 
-  it("applies user updates and deletions by ID", async () => {
+  it("applies user updates by ID", async () => {
     const { repository, orm } = setup<User>({ entity: USER_MOCK });
     const sut = new TypeOrmUserRepository(repository);
     const data = CREATE_OR_UPDATE_USER_PARAMS_MOCK;
@@ -415,8 +418,32 @@ describe("TypeOrmUserRepository", () => {
       ...data,
       updatedAt: expect.any(Date)
     });
+  });
+
+  it("locks the account and deletes its transactions before deleting the user", async () => {
+    const { repository } = setup<User>({ entity: USER_MOCK });
+    const manager = {
+      findOne: jest
+        .fn()
+        .mockResolvedValueOnce(USER_MOCK)
+        .mockResolvedValueOnce(null),
+      delete: jest.fn()
+    };
+    const transaction = jest.fn(async (run) => run(manager));
+    Object.assign(repository, { manager: { transaction } });
+    const sut = new TypeOrmUserRepository(repository);
+
     await sut.delete(userId);
-    expect(orm.delete).toHaveBeenCalledWith(userId);
+    expect(manager.findOne).toHaveBeenCalledWith(User, {
+      where: { id: userId },
+      select: { id: true },
+      lock: { mode: "pessimistic_write" }
+    });
+    expect(manager.delete).toHaveBeenNthCalledWith(1, Transaction, { userId });
+    expect(manager.delete).toHaveBeenNthCalledWith(2, User, userId);
+
+    await sut.delete(userId);
+    expect(manager.delete).toHaveBeenCalledTimes(2);
   });
 
   it("reads effective platform permission codes for the requested user", async () => {
