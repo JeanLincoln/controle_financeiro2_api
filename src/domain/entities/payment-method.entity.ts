@@ -12,6 +12,7 @@ import {
 import { User } from "./user.entity";
 
 @Entity("payment_methods")
+@Unique("uq_payment_methods_id_user", ["id", "userId"])
 @Unique("uq_payment_methods_user_default", ["userId", "defaultCode"])
 @Index("uq_payment_methods_active_name", ["userId", "name"], {
   unique: true,

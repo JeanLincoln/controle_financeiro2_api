@@ -7,7 +7,7 @@ import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
 import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import {
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   InstallmentUpdateOptions,
   TransactionRepository
@@ -202,7 +202,7 @@ describe("Update Transaction Use Case", () => {
     async ({ kind, status }) => {
       const { transactionRepository, update } = setupTest();
 
-      const error = new InstallmentRepositoryError({
+      const error = new TransactionWriteError({
         kind,
         message: "Installment update failed"
       });

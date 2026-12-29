@@ -1,4 +1,7 @@
 import { FinancialCommandConflictError } from "@domain/repositories/financial-command-receipt";
+import { PaymentMethodRepository } from "@domain/repositories/payment-method.repository";
+import { FindPaymentMethodByIdUseCase } from "@use-cases/payment-method/find-by-id/find-by-id.use-case";
+import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { ConflictException } from "@nestjs/common";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
@@ -9,7 +12,8 @@ import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category
 import {
   CreateTransactionData,
   TransactionRepository,
-  TransactionDuplicateConfirmationError
+  TransactionDuplicateConfirmationError,
+  TransactionWriteError
 } from "@domain/repositories/transaction.repository";
 import { CreateTransactionUseCase } from "./create.use-case";
 import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.stub";
@@ -37,6 +41,7 @@ describe("CreateTransactionUseCase", () => {
 
   const relationIds = {
     originId: ORIGIN_MOCK.id,
+    paymentMethodId: PAYMENT_METHOD_MOCK.id,
     categoriesIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id),
     subCategoriesIds: USER_1_SUB_CATEGORIES_MOCK.map(({ id }) => id)
   };
@@ -59,6 +64,13 @@ describe("CreateTransactionUseCase", () => {
     jest
       .spyOn(subCategoryRepository, "findByIds")
       .mockResolvedValue(USER_1_SUB_CATEGORIES_MOCK);
+    const paymentMethodRepository: PaymentMethodRepository = {
+      findAll: jest.fn(),
+      findById: jest.fn().mockResolvedValue(PAYMENT_METHOD_MOCK),
+      create: jest.fn(),
+      update: jest.fn(),
+      archive: jest.fn()
+    };
     const sut: CreateTransactionUseCase = new CreateTransactionUseCase(
       transactionRepository,
       new FindOriginByIdUseCase(originRepository),
@@ -66,11 +78,22 @@ describe("CreateTransactionUseCase", () => {
       new FindSubCategoryByIdUseCase(
         subCategoryRepository,
         findCategoryByIdUseCase
-      )
+      ),
+      new FindPaymentMethodByIdUseCase(paymentMethodRepository)
     );
 
-    function create({ input }: { input: CreateTransactionData }) {
-      return sut.execute({ userId: USER_MOCK.id, relationIds, input });
+    function create({
+      input,
+      paymentMethodId = relationIds.paymentMethodId
+    }: {
+      input: CreateTransactionData;
+      paymentMethodId?: number;
+    }) {
+      return sut.execute({
+        userId: USER_MOCK.id,
+        relationIds: { ...relationIds, paymentMethodId },
+        input
+      });
     }
 
     return {
@@ -78,6 +101,7 @@ describe("CreateTransactionUseCase", () => {
       create,
       categoryRepository,
       subCategoryRepository,
+      paymentMethodRepository,
       sut
     };
   }
@@ -96,6 +120,7 @@ describe("CreateTransactionUseCase", () => {
       calledWith: [
         {
           userId: USER_MOCK.id,
+          paymentMethodId: PAYMENT_METHOD_MOCK.id,
           relations,
           data: fields,
           request: expect.objectContaining({
@@ -144,6 +169,53 @@ describe("CreateTransactionUseCase", () => {
     );
   });
 
+  it("puts the method ID in the creation intent without including its mutable name", async () => {
+    const { transactionRepository, create, paymentMethodRepository } =
+      setupTest();
+    const save = jest.spyOn(transactionRepository, "create");
+    await create({ input: transaction });
+    jest
+      .mocked(paymentMethodRepository.findById)
+      .mockResolvedValueOnce({
+        ...PAYMENT_METHOD_MOCK,
+        name: "Pix pessoal",
+        isActive: false
+      })
+      .mockResolvedValueOnce({ ...PAYMENT_METHOD_MOCK, id: 103 });
+    await create({ input: transaction });
+    await create({ input: transaction, paymentMethodId: 103 });
+
+    const [original, retry, changed] = save.mock.calls.map(
+      ([call]) => call.request.normalizedPayload
+    );
+    expect(JSON.parse(original)).toMatchObject({
+      paymentMethodId: PAYMENT_METHOD_MOCK.id
+    });
+    expect(original).toBe(retry);
+    expect(JSON.parse(changed)).toMatchObject({ paymentMethodId: 103 });
+    expect(original).not.toBe(changed);
+  });
+
+  it.each([
+    ["notFound", 404],
+    ["badRequest", 400]
+  ] as const)(
+    "maps a concurrent payment method state change to %s",
+    async (kind, status) => {
+      const { transactionRepository, create } = setupTest();
+      jest
+        .spyOn(transactionRepository, "create")
+        .mockRejectedValue(
+          new TransactionWriteError({ kind, message: "Método indisponível." })
+        );
+
+      await expect(create({ input: transaction })).rejects.toMatchObject({
+        status,
+        response: { message: "Método indisponível." }
+      });
+    }
+  );
+
   it("normalizes an omitted description and an explicit null identically", async () => {
     const { transactionRepository, create } = setupTest();
 
@@ -190,6 +262,7 @@ describe("CreateTransactionUseCase", () => {
       userId: USER_MOCK.id,
       relationIds: {
         originId: relationIds.originId,
+        paymentMethodId: relationIds.paymentMethodId,
         categoriesIds: [...relationIds.categoriesIds].reverse(),
         subCategoriesIds: [...relationIds.subCategoriesIds].reverse()
       },

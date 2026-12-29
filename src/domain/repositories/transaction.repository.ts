@@ -21,6 +21,8 @@ export type BaseTransaction = Omit<
   Transaction,
   | "user"
   | "origin"
+  | "paymentMethod"
+  | "paymentMethodId"
   | "categories"
   | "subCategories"
   | "userId"
@@ -115,6 +117,7 @@ export interface InstallmentUpdateOptions {
 }
 export interface TransactionRelationIds {
   originId: number;
+  paymentMethodId?: number;
   categoriesIds: number[];
   subCategoriesIds: number[];
 }
@@ -135,7 +138,7 @@ export interface InstallmentGroupResult {
   data: Transaction[];
   total: number;
 }
-export class InstallmentRepositoryError extends Error {
+export class TransactionWriteError extends Error {
   readonly kind: "notFound" | "badRequest";
 
   constructor({
@@ -172,6 +175,7 @@ export type CreateTransactionData = CreateOrUpdateAllTransactionProps & {
 
 export interface CreateTransactionParams {
   userId: number;
+  paymentMethodId: number;
   relations: TransactionRelations;
   data: CreateOrUpdateAllTransactionProps;
   request: FinancialCommandRequest;
@@ -195,6 +199,7 @@ export interface InstallmentSelectionParams {
 
 export interface UpdateTransactionParams {
   userId: number;
+  paymentMethodId?: number;
   transaction: Transaction;
   relations: TransactionRelations;
   data: CreateOrUpdateAllTransactionProps;

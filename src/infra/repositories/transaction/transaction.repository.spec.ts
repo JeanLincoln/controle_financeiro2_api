@@ -1,18 +1,20 @@
 import { createHash } from "node:crypto";
 import { FinancialCommandConflictError } from "@domain/repositories/financial-command-receipt";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
+import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import {
   Transaction,
   TransactionType
 } from "@domain/entities/transaction.entity";
 import {
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
+import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
 import { Repository } from "typeorm";
 import { TypeOrmTransactionRepository } from "./transaction.repository";
@@ -24,6 +26,7 @@ const group = Object.assign(new TransactionInstallmentGroup(), {
 });
 const input = {
   ...owner,
+  paymentMethodId: PAYMENT_METHOD_MOCK.id,
   relations: { origin: ORIGIN_MOCK, categories: [], subCategories: [] },
   data: {
     name: "Compra",
@@ -69,7 +72,17 @@ function setup() {
     create: jest.fn((_entity, data) => data),
     save: jest.fn().mockResolvedValue(group),
     findOneBy: jest.fn().mockResolvedValue(group),
-    findOne: jest.fn().mockResolvedValue(group),
+    findOne: jest.fn(
+      async (
+        entity
+      ): Promise<
+        PaymentMethod | Transaction | TransactionInstallmentGroup | null
+      > => {
+        if (entity === PaymentMethod) return PAYMENT_METHOD_MOCK;
+        if (entity === Transaction) return first;
+        return group;
+      }
+    ),
     findAndCount: jest.fn().mockResolvedValue([rows, rows.length]),
     find: jest.fn().mockResolvedValue(rows),
     sum: jest.fn().mockResolvedValue(20),
@@ -133,6 +146,7 @@ describe("TypeOrmTransactionRepository", () => {
         expect.objectContaining({
           userId: 1,
           origin: ORIGIN_MOCK,
+          paymentMethodId: PAYMENT_METHOD_MOCK.id,
           name: input.data.name,
           amount: 10,
           description: undefined
@@ -195,7 +209,8 @@ describe("TypeOrmTransactionRepository", () => {
             expect.objectContaining({
               ...item,
               userId: 1,
-              installmentGroupId: 4
+              installmentGroupId: 4,
+              paymentMethodId: PAYMENT_METHOD_MOCK.id
             })
           )
         );
@@ -234,6 +249,7 @@ describe("TypeOrmTransactionRepository", () => {
           await expect(creation).resolves.toBeUndefined();
         }
         expect(manager.save).not.toHaveBeenCalled();
+        expect(manager.findOne).not.toHaveBeenCalled();
         expect(manager.query).toHaveBeenCalledTimes(2);
       }
     );
@@ -275,6 +291,26 @@ describe("TypeOrmTransactionRepository", () => {
       expect(manager.query).toHaveBeenCalledTimes(2);
       expect(manager.save).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [null, "notFound"],
+      [{ ...PAYMENT_METHOD_MOCK, isActive: false }, "badRequest"]
+    ] as const)(
+      "rejects a new assignment when the method is %p",
+      async (method, kind) => {
+        const { repository, manager } = setup();
+        manager.findOne.mockResolvedValueOnce(method);
+
+        await expect(repository.create(input)).rejects.toMatchObject({ kind });
+        expect(manager.findOne).toHaveBeenCalledWith(PaymentMethod, {
+          where: { userId: 1, id: PAYMENT_METHOD_MOCK.id },
+          select: { isActive: true },
+          lock: { mode: "pessimistic_read" }
+        });
+        expect(manager.save).not.toHaveBeenCalled();
+        expect(manager.query).toHaveBeenCalledTimes(2);
+      }
+    );
 
     it("asks for confirmation before persisting a duplicate with a new key", async () => {
       const { repository, manager } = setup();
@@ -368,28 +404,60 @@ describe("TypeOrmTransactionRepository", () => {
   });
 
   it("loads, updates, and deletes a transaction by its ID", async () => {
-    const { repository, first, orm } = setup();
+    const { repository, first, orm, manager } = setup();
     await expect(
       repository.findById({ transactionId: first.id })
     ).resolves.toBe(first);
     expect(orm.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: first.id },
-        select: { user: expect.not.objectContaining({ password: true }) }
+        select: {
+          user: expect.not.objectContaining({ password: true }),
+          paymentMethod: { id: true, name: true, isActive: true }
+        }
       })
     );
 
     const data = { ...input.data, description: "Alterada" };
     await repository.update({ ...input, transaction: first, data });
-    expect(orm.save).toHaveBeenCalledWith(
+    expect(manager.findOne).toHaveBeenCalledWith(Transaction, {
+      where: { id: first.id, userId: 1 },
+      select: { id: true, paymentMethodId: true },
+      lock: { mode: "pessimistic_write" }
+    });
+    expect(manager.save).toHaveBeenCalledWith(
+      Transaction,
       expect.objectContaining({
         id: first.id,
-        userId: 1,
+        paymentMethodId: PAYMENT_METHOD_MOCK.id,
         description: "Alterada"
       })
     );
     await repository.delete({ transaction: first });
     expect(orm.delete).toHaveBeenCalledWith(first.id);
+  });
+
+  it("checks a replacement method under lock when editing an ordinary transaction", async () => {
+    const { repository, manager, first } = setup();
+    const paymentMethodId = PAYMENT_METHOD_MOCK.id + 2;
+    await repository.update({ ...input, transaction: first, paymentMethodId });
+    expect(manager.findOne).toHaveBeenCalledWith(PaymentMethod, {
+      where: { id: paymentMethodId, userId: 1 },
+      select: { isActive: true },
+      lock: { mode: "pessimistic_read" }
+    });
+    expect(manager.save).toHaveBeenCalledWith(
+      Transaction,
+      expect.objectContaining({ paymentMethodId })
+    );
+
+    manager.findOne.mockResolvedValueOnce(null);
+    await expect(
+      repository.update({ ...input, transaction: first })
+    ).rejects.toMatchObject({
+      kind: "notFound"
+    });
+    expect(manager.save).toHaveBeenCalledTimes(1);
   });
 
   it("uses one owner-scoped query for both months and maps exact totals", async () => {
@@ -510,6 +578,34 @@ describe("TypeOrmTransactionRepository", () => {
     );
   });
 
+  it("checks a method when any selected parcel would receive a new assignment", async () => {
+    const { repository, manager, first, second } = setup();
+    second.paymentMethodId = PAYMENT_METHOD_MOCK.id + 2;
+    const edit = {
+      ...input,
+      transaction: first,
+      options: { scope: InstallmentScope.ALL }
+    };
+    manager.findOne.mockResolvedValueOnce(group).mockResolvedValueOnce({
+      ...PAYMENT_METHOD_MOCK,
+      isActive: false
+    });
+
+    await expect(repository.updateInstallments(edit)).rejects.toMatchObject({
+      kind: "badRequest"
+    });
+    expect(manager.save).not.toHaveBeenCalled();
+
+    await repository.updateInstallments({
+      ...edit,
+      paymentMethodId: undefined
+    });
+    expect(manager.save).toHaveBeenCalledWith(Transaction, [
+      expect.objectContaining({ paymentMethodId: PAYMENT_METHOD_MOCK.id }),
+      expect.objectContaining({ paymentMethodId: second.paymentMethodId })
+    ]);
+  });
+
   it.each(["no group ID", "missing group", "missing row"])(
     "reports a lost installment selection: %s",
     async (failure) => {
@@ -530,7 +626,7 @@ describe("TypeOrmTransactionRepository", () => {
         })
       ).rejects.toMatchObject({
         kind: "notFound",
-        constructor: InstallmentRepositoryError
+        constructor: TransactionWriteError
       });
       expect(manager.delete).not.toHaveBeenCalled();
     }

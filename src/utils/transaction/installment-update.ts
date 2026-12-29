@@ -2,7 +2,7 @@ import { Transaction } from "@domain/entities/transaction.entity";
 import {
   CreateOrUpdateAllTransactionProps,
   TransactionRelations,
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   InstallmentUpdateOptions
 } from "@domain/repositories/transaction.repository";
@@ -19,6 +19,7 @@ interface ApplyInstallmentUpdateParams {
   options: InstallmentUpdateOptions;
   relations: TransactionRelations;
   input: CreateOrUpdateAllTransactionProps;
+  paymentMethodId?: number;
 }
 
 export function selectInstallments({
@@ -37,7 +38,8 @@ export function applyInstallmentUpdate({
   rows,
   options,
   relations,
-  input
+  input,
+  paymentMethodId
 }: ApplyInstallmentUpdateParams): void {
   const single = options.scope === InstallmentScope.SINGLE;
   const changeAmount = single || options.changeAmount;
@@ -50,6 +52,7 @@ export function applyInstallmentUpdate({
       description: input.description,
       type: input.type
     });
+    if (paymentMethodId !== undefined) row.paymentMethodId = paymentMethodId;
     if (changeAmount) row.amount = input.amount;
     if (changeDate) {
       row.transactionDate = reschedule({
@@ -64,7 +67,7 @@ function reschedule({ date, offset }: { date: Date; offset: number }): Date {
   try {
     return monthlyDate({ firstDate: date.toISOString().slice(0, 10), offset });
   } catch {
-    throw new InstallmentRepositoryError({
+    throw new TransactionWriteError({
       kind: "badRequest",
       message: "Cronograma ultrapassa o limite de datas."
     });

@@ -8,6 +8,7 @@ describe("CreateTransactionDto", () => {
     amount: 100,
     transactionDate: "2026-01-31",
     originId: 1,
+    paymentMethodId: 101,
     categoriesIds: [],
     subCategoriesIds: []
   };

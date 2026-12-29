@@ -1,4 +1,5 @@
 import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
+import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import {
   Transaction,
@@ -13,7 +14,7 @@ import {
   FindInstallmentGroupParams,
   InstallmentCreateResult,
   InstallmentGroupResult,
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentSelectionParams,
   TransactionDuplicateConfirmationError,
   TransactionFindAllToRepositoryParams,
@@ -41,12 +42,14 @@ import {
 } from "typeorm";
 import { executeWithFinancialReceipt } from "../common/financial-command-receipt";
 import { sortQuery } from "../common/queries/sort.query";
+import { PAYMENT_METHOD_ITEM_SELECT } from "../common/selects/payment-method/payment-method.selects";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
 
 type CreationOperation = "single" | "installments";
 
 interface CreateWithReceiptParams<Result> {
   userId: number;
+  paymentMethodId: number;
   operation: CreationOperation;
   request: FinancialCommandRequest;
   confirmDuplicate?: boolean;
@@ -58,6 +61,12 @@ interface CheckRecentCreationParams {
   userId: number;
   payloadHash: string;
   confirmDuplicate?: boolean;
+}
+
+interface PaymentMethodAssignment {
+  manager: EntityManager;
+  userId: number;
+  paymentMethodId: number;
 }
 
 interface SelectInstallmentsForWriteParams extends InstallmentSelectionParams {
@@ -73,6 +82,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
 
   async create({
     userId,
+    paymentMethodId,
     relations,
     data,
     request,
@@ -80,6 +90,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   }: CreateTransactionParams): Promise<void> {
     await this.createWithReceipt({
       userId,
+      paymentMethodId,
       operation: "single",
       request,
       confirmDuplicate,
@@ -92,6 +103,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           transactionDate: data.transactionDate,
           ...relations,
           userId,
+          paymentMethodId,
           createdAt: new Date(),
           updatedAt: new Date()
         });
@@ -103,6 +115,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
 
   async createInstallments({
     userId,
+    paymentMethodId,
     relations,
     data,
     request,
@@ -111,6 +124,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   }: CreateInstallmentsParams): Promise<InstallmentCreateResult> {
     return this.createWithReceipt({
       userId,
+      paymentMethodId,
       operation: "installments",
       request,
       confirmDuplicate,
@@ -133,6 +147,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
             ...relations,
             ...installment,
             userId,
+            paymentMethodId,
             installmentGroupId: group.id
           })
         );
@@ -148,6 +163,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
 
   private createWithReceipt<Result extends InstallmentCreateResult | null>({
     userId,
+    paymentMethodId,
     operation,
     request,
     confirmDuplicate,
@@ -160,6 +176,11 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       context: { scope: "PRIVATE" },
       request,
       execute: async ({ manager, payloadHash }) => {
+        await this.requireActivePaymentMethod({
+          manager,
+          userId,
+          paymentMethodId
+        });
         await this.checkRecentCreation({
           manager,
           userId,
@@ -169,6 +190,30 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         return create({ manager });
       }
     });
+  }
+
+  private async requireActivePaymentMethod({
+    manager,
+    userId,
+    paymentMethodId
+  }: PaymentMethodAssignment): Promise<void> {
+    const method = await manager.findOne(PaymentMethod, {
+      where: { id: paymentMethodId, userId },
+      select: { isActive: true },
+      lock: { mode: "pessimistic_read" }
+    });
+    if (!method) {
+      throw new TransactionWriteError({
+        kind: "notFound",
+        message: "Método de pagamento não encontrado."
+      });
+    }
+    if (!method.isActive) {
+      throw new TransactionWriteError({
+        kind: "badRequest",
+        message: "Escolha um método de pagamento ativo."
+      });
+    }
   }
 
   private async checkRecentCreation({
@@ -267,10 +312,12 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         where: whereClause,
         relations: [
           "origin",
+          "paymentMethod",
           "categories",
           "subCategories",
           "installmentGroup"
         ],
+        select: { paymentMethod: PAYMENT_METHOD_ITEM_SELECT },
         skip,
         take,
         order: { ...sortQuery(sortBy, sortOrder), id: "ASC" }
@@ -293,35 +340,60 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       relations: [
         "user",
         "origin",
+        "paymentMethod",
         "categories",
         "subCategories",
         "installmentGroup"
       ],
       select: {
-        user: USER_WITHOUT_PASSWORD_SELECT
+        user: USER_WITHOUT_PASSWORD_SELECT,
+        paymentMethod: PAYMENT_METHOD_ITEM_SELECT
       }
     });
   }
 
   async update({
-    transaction: transactionToUpdate,
+    transaction,
     userId,
+    paymentMethodId,
     relations,
     data
   }: UpdateTransactionParams): Promise<void> {
-    const transaction = this.transactionRepository.create({
-      id: transactionToUpdate.id,
-      name: data.name,
-      description: data.description,
-      type: data.type,
-      amount: data.amount,
-      transactionDate: data.transactionDate,
-      ...relations,
-      userId,
-      updatedAt: new Date()
-    });
+    await this.transactionRepository.manager.transaction(async (manager) => {
+      const current = await manager.findOne(Transaction, {
+        where: { id: transaction.id, userId },
+        select: { id: true, paymentMethodId: true },
+        lock: { mode: "pessimistic_write" }
+      });
+      if (!current) {
+        throw new TransactionWriteError({
+          kind: "notFound",
+          message: "Lançamento não encontrado."
+        });
+      }
+      if (
+        paymentMethodId !== undefined &&
+        paymentMethodId !== current.paymentMethodId
+      ) {
+        await this.requireActivePaymentMethod({
+          manager,
+          userId,
+          paymentMethodId
+        });
+      }
 
-    await this.transactionRepository.save(transaction);
+      await manager.save(Transaction, {
+        id: current.id,
+        name: data.name,
+        description: data.description,
+        type: data.type,
+        amount: data.amount,
+        transactionDate: data.transactionDate,
+        ...relations,
+        paymentMethodId,
+        updatedAt: new Date()
+      });
+    });
   }
 
   async delete({
@@ -495,10 +567,12 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           where,
           relations: [
             "origin",
+            "paymentMethod",
             "categories",
             "subCategories",
             "installmentGroup"
           ],
+          select: { paymentMethod: PAYMENT_METHOD_ITEM_SELECT },
           order: { installmentNumber: "ASC" },
           skip,
           take
@@ -527,7 +601,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   }: SelectInstallmentsForWriteParams) {
     const groupId = transaction.installmentGroupId;
     if (groupId == null) {
-      throw new InstallmentRepositoryError({
+      throw new TransactionWriteError({
         kind: "notFound",
         message: "Parcelamento não encontrado."
       });
@@ -538,7 +612,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       lock: { mode: "pessimistic_write" }
     });
     if (!group)
-      throw new InstallmentRepositoryError({
+      throw new TransactionWriteError({
         kind: "notFound",
         message: "Parcelamento não encontrado."
       });
@@ -548,7 +622,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     });
     const current = rows.find(({ id }) => id === transaction.id);
     if (!current)
-      throw new InstallmentRepositoryError({
+      throw new TransactionWriteError({
         kind: "notFound",
         message: "Parcela não encontrada."
       });
@@ -557,6 +631,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
 
   async updateInstallments({
     userId,
+    paymentMethodId,
     transaction,
     options,
     relations,
@@ -569,7 +644,23 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         transaction,
         scope: options.scope
       });
-      applyInstallmentUpdate({ rows, options, relations, input: data });
+      if (
+        paymentMethodId !== undefined &&
+        rows.some((row) => row.paymentMethodId !== paymentMethodId)
+      ) {
+        await this.requireActivePaymentMethod({
+          manager,
+          userId,
+          paymentMethodId
+        });
+      }
+      applyInstallmentUpdate({
+        rows,
+        options,
+        relations,
+        input: data,
+        paymentMethodId
+      });
       await manager.save(Transaction, rows);
       await manager.update(TransactionInstallmentGroup, group.id, {
         updatedAt: new Date()

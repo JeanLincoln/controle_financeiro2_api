@@ -75,10 +75,21 @@ export class TransactionController {
     @Req() req: AuthenticatedRequest,
     @Body(strictBodyValidationPipe) body: CreateTransactionDto
   ) {
-    const { originId, categoriesIds, subCategoriesIds, ...data } = body;
+    const {
+      originId,
+      paymentMethodId,
+      categoriesIds,
+      subCategoriesIds,
+      ...data
+    } = body;
     return this.createTransactionUseCase.execute({
       userId: req.user.id,
-      relationIds: { originId, categoriesIds, subCategoriesIds },
+      relationIds: {
+        originId,
+        paymentMethodId,
+        categoriesIds,
+        subCategoriesIds
+      },
       input: data
     });
   }
@@ -124,6 +135,13 @@ export class TransactionController {
   }
 
   @Put(":transactionId")
+  @ApiBadRequestResponse({
+    description:
+      "Invalid data or archived method selected for a new assignment."
+  })
+  @ApiNotFoundResponse({
+    description: "Transaction or payment method not found for the user."
+  })
   async update(
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateTransactionParamDto,
@@ -131,12 +149,22 @@ export class TransactionController {
     transactionData: UpdateTransactionBodyDto,
     @Query() options: UpdateTransactionQueryDto
   ) {
-    const { originId, categoriesIds, subCategoriesIds, ...data } =
-      transactionData;
+    const {
+      originId,
+      paymentMethodId,
+      categoriesIds,
+      subCategoriesIds,
+      ...data
+    } = transactionData;
     return this.updateTransactionUseCase.execute({
       userId: req.user.id,
       transactionId: params.transactionId,
-      relationIds: { originId, categoriesIds, subCategoriesIds },
+      relationIds: {
+        originId,
+        paymentMethodId,
+        categoriesIds,
+        subCategoriesIds
+      },
       data,
       options
     });

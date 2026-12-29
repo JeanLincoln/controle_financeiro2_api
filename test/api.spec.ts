@@ -39,6 +39,10 @@ import {
   USER_1_SUB_CATEGORIES_MOCK,
   USER_2_SUB_CATEGORIES_MOCK
 } from "@test/mocks/sub-category.mock";
+import {
+  OTHER_PAYMENT_METHOD_MOCK,
+  PAYMENT_METHOD_MOCK
+} from "@test/mocks/payment-method.mock";
 import { ORIGIN_MOCK, ORIGIN_MOCK_2 } from "@test/mocks/origin.mock";
 import {
   USER_1_TRANSACTIONS_MOCK,
@@ -85,6 +89,7 @@ describe("API routes", () => {
     type: "EXPENSE",
     transactionDate: "2025-01-31",
     originId: ORIGIN_MOCK.id,
+    paymentMethodId: PAYMENT_METHOD_MOCK.id,
     categoriesIds: [category.id],
     subCategoriesIds: [subCategory.id]
   };
@@ -104,7 +109,15 @@ describe("API routes", () => {
     const users: UserRepository = new UserRepositoryStub();
     const paymentMethodOrm = {
       findAndCount: jest.fn(),
-      findOne: jest.fn(),
+      findOne: jest.fn(async (options) => {
+        const match = [PAYMENT_METHOD_MOCK, OTHER_PAYMENT_METHOD_MOCK].find(
+          ({ id, userId }) =>
+            options.where.id === id && options.where.userId === userId
+        );
+        return match
+          ? { id: match.id, name: match.name, isActive: match.isActive }
+          : null;
+      }),
       save: jest.fn(),
       update: jest.fn(),
       existsBy: jest.fn()
@@ -907,9 +920,32 @@ describe("API routes", () => {
     expect(create).toHaveBeenCalledWith({
       userId: USER_MOCK.id,
       relations: transactionRelations,
+      paymentMethodId: PAYMENT_METHOD_MOCK.id,
       request: expect.objectContaining({ key: idempotencyKey }),
       data: transactionData
     });
+  });
+
+  it("requires a payment method on creation and hides methods owned by another user", async () => {
+    const client = request(context.app!.getHttpServer());
+    const create = jest.spyOn(context.fixtures!.transactions, "create");
+
+    await client
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({ ...transactionInput, idempotencyKey, paymentMethodId: undefined })
+      .expect(400);
+    await client
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({
+        ...transactionInput,
+        idempotencyKey,
+        paymentMethodId: OTHER_PAYMENT_METHOD_MOCK.id
+      })
+      .expect(404);
+
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("reads, edits and deletes an expense owned by the authenticated user", async () => {
@@ -934,6 +970,7 @@ describe("API routes", () => {
       userId: USER_MOCK.id,
       transaction,
       relations: transactionRelations,
+      paymentMethodId: PAYMENT_METHOD_MOCK.id,
       data: { ...transactionData, amount: 20.35 }
     });
 
@@ -964,6 +1001,7 @@ describe("API routes", () => {
       })
       .send({
         ...transactionInput,
+        paymentMethodId: undefined,
         description: null,
         transactionDate: "2025-01-31T00:00:00.000Z"
       })
@@ -985,6 +1023,10 @@ describe("API routes", () => {
   it.each([
     { userId: USER_MOCK_2.id },
     { originId: true },
+    { paymentMethodId: null },
+    { paymentMethodId: "101" },
+    { paymentMethodId: 0 },
+    { paymentMethodId: 2_147_483_648 },
     { categoriesIds: [true] },
     { subCategoriesIds: "1" },
     { name: 123 }

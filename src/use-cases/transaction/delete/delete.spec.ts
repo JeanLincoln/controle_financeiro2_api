@@ -1,6 +1,6 @@
 import { ForbiddenException } from "@nestjs/common";
 import {
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   TransactionRepository
 } from "@domain/repositories/transaction.repository";
@@ -70,7 +70,7 @@ describe("DeleteTransactionUseCase", () => {
   it("maps a stale selection to not found", async () => {
     const { transactionRepository, sut } = setupTest();
 
-    const error = new InstallmentRepositoryError({
+    const error = new TransactionWriteError({
       kind: "notFound",
       message: "Missing installment"
     });

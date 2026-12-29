@@ -9,7 +9,7 @@ import {
 import { InjectRepository } from "@nestjs/typeorm";
 import { QueryFailedError, Repository } from "typeorm";
 
-const paymentMethodSelect = { id: true, name: true, isActive: true };
+import { PAYMENT_METHOD_ITEM_SELECT } from "../common/selects/payment-method/payment-method.selects";
 
 export class TypeOrmPaymentMethodRepository implements PaymentMethodRepository {
   constructor(
@@ -27,7 +27,7 @@ export class TypeOrmPaymentMethodRepository implements PaymentMethodRepository {
   > {
     const [data, total] = await this.paymentMethods.findAndCount({
       where: { userId, isActive: includeArchived ? undefined : true },
-      select: paymentMethodSelect,
+      select: PAYMENT_METHOD_ITEM_SELECT,
       order: { name: "ASC", id: "ASC" },
       skip,
       take
@@ -41,7 +41,7 @@ export class TypeOrmPaymentMethodRepository implements PaymentMethodRepository {
   }: PaymentMethodReference): Promise<PaymentMethodItem | null> {
     return this.paymentMethods.findOne({
       where: { id: paymentMethodId, userId },
-      select: paymentMethodSelect
+      select: PAYMENT_METHOD_ITEM_SELECT
     });
   }
 

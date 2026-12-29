@@ -44,12 +44,15 @@ Exemplo de corpo da criação ou edição pelo formulário WEB.
 | `amount` | Valor em reais de 0,01 a 99.999.999,99 e até duas casas decimais. A API também aceita o formato numérico em texto usado por clientes existentes | Obrigatório |
 | `transactionDate` | Dia `YYYY-MM-DD` ou data/hora ISO. Na criação parcelada, use somente `YYYY-MM-DD` | Obrigatório |
 | `originId` | Inteiro JSON de 1 a 2.147.483.647 | Obrigatório |
+| `paymentMethodId` | Inteiro JSON no mesmo intervalo | Obrigatório no POST. No PUT, omitir preserva o método de cada lançamento e enviar um ID o aplica à seleção |
 | `categoriesIds`, `subCategoriesIds` | Listas de inteiros JSON no mesmo intervalo. Envie `[]` quando não houver seleção | Obrigatórios |
 
 Somente no POST, envie `idempotencyKey` como UUID. O campo opcional `confirmDuplicate` aceita apenas os booleanos JSON `true` e `false`. Para parcelar, envie o objeto opcional `installments` com `count`, um inteiro JSON de 2 a 120. Se enviados, `confirmDuplicate` e `installments` não aceitam `null`.
 
 O PUT recebe `scope`, `changeAmount` e `changeDate` na URL. Os dois últimos aceitam os valores `true` e `false` na query e, quando omitidos, equivalem a `false`. O corpo da edição recebe os campos comuns da tabela. O número da parcela, o grupo e a chave de criação não são campos de edição.
 
-O corpo retorna `400 Bad Request` quando contém campos extras, tipos inválidos ou relações enviadas como objetos. Use os identificadores da tabela para associar os catálogos. Associação inexistente retorna `404`, e associação de outro usuário retorna `403`. A API continua usando os filtros de listagem da URL, incluindo listas de IDs no formato já enviado pela WEB.
+A API retorna `400 Bad Request` para campos extras, tipos inválidos ou relações enviadas como objetos. Para origem, categoria e subcategoria, referência inexistente retorna `404` e referência de outro usuário retorna `403`. Método inexistente ou de outro usuário retorna `404`.
+
+Um método deve estar ativo para ser associado a um lançamento novo ou para substituir o método atual. Atribuir um método arquivado retorna `400`. Na edição, omitir o campo preserva cada referência, inclusive arquivada. Enviar o mesmo ID é aceito quando todas as parcelas selecionadas já têm esse método. Em listagens, detalhe e páginas de parcelamento, a API retorna `paymentMethodId` e `paymentMethod` com `id`, `name` e `isActive`.
 
 Veja as [respostas, regras de parcelamento e idempotência](parcelamento.md).

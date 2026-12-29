@@ -8,7 +8,7 @@ import {
 } from "@utils/transaction/installment-schedule";
 import {
   CreateOrUpdateAllTransactionProps,
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   InstallmentUpdateOptions,
   TransactionRelationIds,
@@ -46,7 +46,8 @@ export class UpdateTransactionUseCase {
     data,
     options = { scope: InstallmentScope.SINGLE }
   }: UpdateTransactionInput): Promise<void> {
-    const { originId, categoriesIds, subCategoriesIds } = relationIds;
+    const { originId, paymentMethodId, categoriesIds, subCategoriesIds } =
+      relationIds;
     const transaction = await this.findTransactionByIdUseCase.execute({
       userId,
       transactionId
@@ -71,37 +72,43 @@ export class UpdateTransactionUseCase {
       userId,
       transaction,
       relations: { origin, categories, subCategories },
+      ...(paymentMethodId !== undefined && { paymentMethodId }),
       data
     };
 
-    if (transaction.installmentGroupId != null) {
-      return this.updateInstallments({ ...update, options });
+    try {
+      await this.persistUpdate({ ...update, options });
+    } catch (error) {
+      if (!(error instanceof TransactionWriteError)) {
+        throw error;
+      }
+      if (error.kind === "notFound") {
+        throw new NotFoundException({ message: error.message });
+      }
+      throw new BadRequestException({ message: error.message });
     }
-
-    await this.transactionsRepository.update(update);
   }
 
-  private async updateInstallments(
-    params: UpdateInstallmentsParams
-  ): Promise<void> {
-    const { options, data } = params;
+  private async persistUpdate({
+    options,
+    ...params
+  }: UpdateInstallmentsParams): Promise<void> {
+    if (params.transaction.installmentGroupId == null) {
+      return this.transactionsRepository.update(params);
+    }
 
     try {
-      this.validateInstallmentUpdate({ options, data });
+      this.validateInstallmentUpdate({ options, data: params.data });
     } catch {
       throw new BadRequestException({
         message: "Valor ou data inválidos."
       });
     }
 
-    try {
-      await this.transactionsRepository.updateInstallments(params);
-    } catch (error) {
-      if (!(error instanceof InstallmentRepositoryError)) throw error;
-      if (error.kind === "notFound")
-        throw new NotFoundException({ message: error.message });
-      throw new BadRequestException({ message: error.message });
-    }
+    await this.transactionsRepository.updateInstallments({
+      ...params,
+      options
+    });
   }
 
   private validateInstallmentUpdate({

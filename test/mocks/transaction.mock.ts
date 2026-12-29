@@ -5,6 +5,10 @@ import {
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "./origin.mock";
 import {
+  OTHER_PAYMENT_METHOD_MOCK,
+  PAYMENT_METHOD_MOCK
+} from "./payment-method.mock";
+import {
   Transaction,
   TransactionType
 } from "@domain/entities/transaction.entity";
@@ -42,6 +46,10 @@ export const TRANSACTIONS_MOCK: Transaction[] = Array.from(
     createdAt: new Date(),
     updatedAt: new Date(),
     origin: ORIGIN_MOCK,
+    paymentMethodId:
+      index % 2 === 0 ? PAYMENT_METHOD_MOCK.id : OTHER_PAYMENT_METHOD_MOCK.id,
+    paymentMethod:
+      index % 2 === 0 ? PAYMENT_METHOD_MOCK : OTHER_PAYMENT_METHOD_MOCK,
     userId: index % 2 === 0 ? USER_MOCK.id : USER_MOCK_2.id,
     user: index % 2 === 0 ? USER_MOCK : USER_MOCK_2
   })

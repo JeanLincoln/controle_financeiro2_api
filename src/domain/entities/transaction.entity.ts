@@ -3,6 +3,7 @@ import {
   Column,
   CreateDateColumn,
   Entity,
+  Index,
   JoinColumn,
   JoinTable,
   ManyToMany,
@@ -10,6 +11,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn
 } from "typeorm";
+import { PaymentMethod } from "./payment-method.entity";
 import { Origin } from "./origin.entity";
 import { User } from "./user.entity";
 import { Category } from "./category.entity";
@@ -21,6 +23,7 @@ export enum TransactionType {
 }
 
 @Entity("transactions")
+@Index("idx_transactions_payment_method", ["paymentMethodId", "userId"])
 export class Transaction {
   @PrimaryGeneratedColumn({
     type: "int",
@@ -71,6 +74,9 @@ export class Transaction {
   })
   userId: number;
 
+  @Column({ name: "payment_method_id", type: "int" })
+  paymentMethodId: number;
+
   @CreateDateColumn({
     name: "created_at",
     type: "timestamptz",
@@ -111,6 +117,17 @@ export class Transaction {
   })
   @JoinColumn({ name: "origin_id" })
   origin: Origin;
+
+  @ManyToOne(() => PaymentMethod, { nullable: false, onDelete: "NO ACTION" })
+  @JoinColumn([
+    {
+      name: "payment_method_id",
+      referencedColumnName: "id",
+      foreignKeyConstraintName: "fk_transactions_payment_method_owner"
+    },
+    { name: "user_id", referencedColumnName: "userId" }
+  ])
+  paymentMethod: PaymentMethod;
 
   @ManyToMany(() => Category, (category) => category.transactions)
   @JoinTable({

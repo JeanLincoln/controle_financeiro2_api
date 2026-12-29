@@ -385,8 +385,8 @@
         <section id="criar">
           <h2>Criar e repetir com segurança</h2>
           <p>
-            Os exemplos usam uma sessão autenticada e IDs de origem e categorias
-            pertencentes ao usuário. O <code>POST</code> recebe o total e a data
+            Os exemplos usam uma sessão autenticada e IDs de origem, método de
+            pagamento e categorias pertencentes ao usuário. O <code>POST</code> recebe o total e a data
             inicial. A API calcula valores, números e datas individuais.
           </p>
           <p>
@@ -395,7 +395,8 @@
             retorna <code>400</code>. Sem <code>installments</code>, valor e
             data pertencem ao lançamento único, e a resposta é
             <code>201</code> sem corpo. No parcelamento, <code>amount</code> é o
-            total e <code>transactionDate</code> é a primeira data.
+            total e <code>transactionDate</code> é a primeira data. Todas as
+            parcelas recebem o método ativo indicado em <code>paymentMethodId</code>.
           </p>
           <pre><code>POST /transaction
 Content-Type: application/json
@@ -405,6 +406,7 @@ Content-Type: application/json
   "description": "Compra em três vezes",
   "type": "EXPENSE",
   "originId": 7,
+  "paymentMethodId": 12,
   "categoriesIds": [2],
   "subCategoriesIds": [],
   "amount": 100,
@@ -417,15 +419,15 @@ Content-Type: application/json
           <ol>
             <li>
               Depois da autenticação, a API valida o corpo com o DTO. O caso de
-              uso recebe os IDs e busca a origem, as categorias e as
-              subcategorias. Ele verifica se cada associação pertence ao usuário
+              uso recebe os IDs e busca a origem, o método de pagamento, as
+              categorias e as subcategorias. Ele verifica se cada associação pertence ao usuário
               e encaminha as entidades carregadas para a gravação.
             </li>
             <li>
               O caso de uso normaliza os dados da criação e gera o cronograma
               quando há parcelamento. Os IDs de categorias e subcategorias são
               ordenados. O recibo usa um hash que inclui esses dados, a
-              operação e o contexto.
+              operação, o método e o contexto.
             </li>
             <li>
               O repositório padroniza o UUID em minúsculas e usa a chave com o
@@ -454,7 +456,8 @@ Content-Type: application/json
             <dd>
               Reenvie o mesmo corpo com o mesmo UUID. Com as associações ainda
               válidas, a API devolve o resultado original se o primeiro pedido
-              já foi gravado.
+              já foi gravado, inclusive se o método tiver sido arquivado
+              depois. Um pedido novo exige um método ativo.
             </dd>
             <dt>O total muda de R$ 100,00 para R$ 120,00 com a mesma chave</dt>
             <dd>
@@ -575,6 +578,11 @@ Content-Type: application/json
             ao reprogramar. Reagendar as parcelas 1 e 3 de um grupo sem a
             parcela 2 mantém dois meses entre elas.
           </p>
+          <p>
+            O exemplo omite <code>paymentMethodId</code> para preservar o método
+            atual de cada parcela, inclusive arquivado. Envie um método ativo
+            para aplicar uma nova atribuição à seleção.
+          </p>
           <h3>Exemplo de exclusão parcial</h3>
           <pre><code>DELETE /transaction/102?scope=SINGLE
 HTTP 204</code></pre>
@@ -646,15 +654,21 @@ HTTP 204</code></pre>
             escrita fora do fluxo HTTP. O índice por usuário e data dá suporte a
             filtros de período.
           </p>
+          <p>
+            A migração que exige o método de pagamento depende de
+            <code>transactions</code> vazia no corte autorizado. A chave
+            estrangeira composta exige que o método e o lançamento pertençam
+            ao mesmo titular.
+          </p>
           <ol>
             <li>
-              Aplicar <code>pnpm migration:up</code>. Para preservar horários em
-              uma base de teste já preenchida, informar o fuso anterior com
-              <code>TRANSACTION_LEGACY_TIMEZONE</code>.
+              Confirmar a precondição do corte e executar
+              <code>pnpm migration:up</code>.
             </li>
             <li>
-              Publicar a API e validar a criação avulsa e parcelada em
-              <code>POST /transaction</code>. Depois, publicar o front-end.
+              Publicar a API e a WEB com o mesmo contrato. Validar a criação
+              avulsa e parcelada em <code>POST /transaction</code> com um
+              <code>paymentMethodId</code> ativo.
             </li>
             <li>Verificar a página do grupo e o dashboard.</li>
           </ol>

@@ -1,5 +1,5 @@
 import {
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope,
   TransactionRepository
 } from "@domain/repositories/transaction.repository";
@@ -41,7 +41,7 @@ export class DeleteTransactionUseCase {
       });
     } catch (error) {
       if (
-        !(error instanceof InstallmentRepositoryError) ||
+        !(error instanceof TransactionWriteError) ||
         error.kind !== "notFound"
       )
         throw error;

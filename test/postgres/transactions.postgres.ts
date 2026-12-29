@@ -18,6 +18,7 @@ import { FinancialCommandConflictError } from "@domain/repositories/financial-co
 import { executeWithFinancialReceipt } from "@infra/repositories/common/financial-command-receipt";
 import {
   CreateInstallmentsParams,
+  InstallmentScope,
   TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
@@ -40,6 +41,8 @@ import {
 import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migrations/1797852012522-create-authorization-catalog";
 import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
 
+import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
+
 const firstDate = "2025-01-31";
 const amount = 10.01;
 
@@ -58,8 +61,13 @@ async function createPurchaseFixture({
     name: "Carteira de teste",
     user
   });
+  const method = await dataSource.getRepository(PaymentMethod).save({
+    name: "Pix de teste",
+    userId: user.id
+  });
   return {
     userId: user.id,
+    paymentMethodId: method.id,
     relations: { origin, categories: [], subCategories: [] },
     data: {
       name: "Compra de teste",
@@ -69,7 +77,11 @@ async function createPurchaseFixture({
     },
     request: {
       key: randomUUID(),
-      normalizedPayload: JSON.stringify({ amount, firstDate })
+      normalizedPayload: JSON.stringify({
+        amount,
+        firstDate,
+        paymentMethodId: method.id
+      })
     },
     schedule: installmentSchedule({ total: amount, count: 2, firstDate })
   };
@@ -495,7 +507,11 @@ describe("application schema on PostgreSQL", () => {
     const { upQueries } = await dataSource.driver.createSchemaBuilder().log();
     const paymentMethodChanges = upQueries
       .map(({ query }) => query)
-      .filter((query) => /\bpayment_methods\b/.test(query));
+      .filter((query) =>
+        /payment_methods|payment_method_id|fk_transactions_payment_method_owner|idx_transactions_payment_method/.test(
+          query
+        )
+      );
 
     expect(paymentMethodChanges).toEqual([]);
   });
@@ -841,6 +857,183 @@ describe("application schema on PostgreSQL", () => {
     ).resolves.toBeNull();
   });
 
+  it("refuses to apply the mandatory method migration over an existing transaction", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const runner = dataSource.createQueryRunner();
+    const migration = new RequireTransactionPaymentMethod1798557271273();
+    await runner.startTransaction();
+    try {
+      await migration.down(runner);
+      await runner.query(
+        `INSERT INTO transactions (name, type, amount, transaction_date, origin_id, user_id)
+         VALUES ('Compra anterior', 'EXPENSE', 10, $1, $2, $3)`,
+        [new Date(firstDate), purchase.relations.origin.id, purchase.userId]
+      );
+      await expect(migration.up(runner)).rejects.toMatchObject({
+        driverError: { code: "23502", column: "payment_method_id" }
+      });
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
+  it("requires a payment method owned by the same user and protects an in-use method", async () => {
+    const owner = await createPurchaseFixture({ dataSource });
+    const other = await createPurchaseFixture({ dataSource });
+    await repository.create(owner);
+    const saved = await dataSource.getRepository(Transaction).findOneByOrFail({
+      userId: owner.userId
+    });
+    expect(saved.paymentMethodId).toBe(owner.paymentMethodId);
+    await expect(
+      repository.findById({ transactionId: saved.id })
+    ).resolves.toMatchObject({
+      id: saved.id,
+      paymentMethodId: owner.paymentMethodId,
+      paymentMethod: {
+        id: owner.paymentMethodId,
+        name: "Pix de teste",
+        isActive: true
+      }
+    });
+    const detail = await repository.findById({ transactionId: saved.id });
+    expect(
+      Object.keys(JSON.parse(JSON.stringify(detail!.paymentMethod))).sort()
+    ).toEqual(["id", "isActive", "name"]);
+
+    await expect(
+      dataSource.query(
+        "UPDATE transactions SET payment_method_id = NULL WHERE id = $1",
+        [saved.id]
+      )
+    ).rejects.toMatchObject({
+      driverError: { code: "23502", column: "payment_method_id" }
+    });
+    await expect(
+      dataSource.query(
+        "UPDATE transactions SET payment_method_id = $1 WHERE id = $2",
+        [other.paymentMethodId, saved.id]
+      )
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23503",
+        constraint: "fk_transactions_payment_method_owner"
+      }
+    });
+    await expect(
+      dataSource.getRepository(PaymentMethod).delete(owner.paymentMethodId)
+    ).rejects.toMatchObject({
+      driverError: {
+        code: "23503",
+        constraint: "fk_transactions_payment_method_owner"
+      }
+    });
+    await expect(
+      repository.update({
+        userId: owner.userId,
+        transaction: saved,
+        relations: owner.relations,
+        data: owner.data,
+        paymentMethodId: other.paymentMethodId
+      })
+    ).rejects.toMatchObject({ kind: "notFound" });
+    await new TypeOrmPaymentMethodRepository(
+      dataSource.getRepository(PaymentMethod)
+    ).archive({ userId: owner.userId, paymentMethodId: owner.paymentMethodId });
+    await repository.update({
+      userId: owner.userId,
+      transaction: saved,
+      relations: owner.relations,
+      data: { ...owner.data, name: "Compra editada" }
+    });
+    await expect(
+      repository.findById({ transactionId: saved.id })
+    ).resolves.toMatchObject({
+      name: "Compra editada",
+      paymentMethod: { id: owner.paymentMethodId, isActive: false }
+    });
+  });
+
+  it("inherits methods on installments, replays an archived method receipt and preserves neutral edits", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const { userId, paymentMethodId, relations, data } = purchase;
+    const methods = new TypeOrmPaymentMethodRepository(
+      dataSource.getRepository(PaymentMethod)
+    );
+    const replacement = await methods.create({
+      userId,
+      name: "Cartão pessoal"
+    });
+    const original = await repository.createInstallments(purchase);
+    const page = { userId, groupId: original.groupId, skip: 0, take: 2 };
+    const initial = (await repository.findInstallmentGroup(page))!;
+    const [first, second] = initial.data;
+    for (const row of initial.data) {
+      expect(row.paymentMethodId).toBe(paymentMethodId);
+      expect(row.paymentMethod).toEqual({
+        id: paymentMethodId,
+        name: "Pix de teste",
+        isActive: true
+      });
+    }
+    await repository.updateInstallments({
+      userId,
+      transaction: second,
+      relations,
+      data: {
+        ...data,
+        amount: second.amount,
+        transactionDate: second.transactionDate
+      },
+      paymentMethodId: replacement!.id,
+      options: { scope: InstallmentScope.SINGLE }
+    });
+    await methods.archive({ userId, paymentMethodId });
+    await expect(repository.createInstallments(purchase)).resolves.toEqual(
+      original
+    );
+    await expect(
+      repository.createInstallments({
+        ...purchase,
+        request: { ...purchase.request, key: randomUUID() }
+      })
+    ).rejects.toMatchObject({ kind: "badRequest" });
+
+    const edit = {
+      userId,
+      transaction: first,
+      relations,
+      data: { ...data, name: "Parcelas editadas" },
+      options: { scope: InstallmentScope.ALL }
+    };
+    await expect(
+      repository.updateInstallments({ ...edit, paymentMethodId })
+    ).rejects.toMatchObject({
+      kind: "badRequest"
+    });
+    let group = (await repository.findInstallmentGroup(page))!;
+    expect(group.data.map((row) => row.name)).toEqual([data.name, data.name]);
+
+    await repository.updateInstallments(edit);
+    group = (await repository.findInstallmentGroup(page))!;
+    expect(group.data.map((row) => row.name)).toEqual([
+      "Parcelas editadas",
+      "Parcelas editadas"
+    ]);
+    expect(group.data.map((row) => row.paymentMethodId)).toEqual([
+      paymentMethodId,
+      replacement!.id
+    ]);
+    expect(group.data[0].paymentMethod.isActive).toBe(false);
+    expect(group.data.map((row) => row.amount)).toEqual([5.01, 5]);
+    await expect(countPurchaseRows({ dataSource, userId })).resolves.toEqual({
+      purchases: 1,
+      installments: 2,
+      receipts: 1
+    });
+  });
+
   it("enforces installment context, paired fields and unique installment numbers", async () => {
     const owner = await createPurchaseFixture({ dataSource });
     const other = await createPurchaseFixture({ dataSource });
@@ -853,10 +1046,10 @@ describe("application schema on PostgreSQL", () => {
       });
 
     await expect(
-      dataSource.query("UPDATE transactions SET user_id = $1 WHERE id = $2", [
-        other.userId,
-        transactionId
-      ])
+      dataSource.query(
+        "UPDATE transactions SET user_id = $1, payment_method_id = $2 WHERE id = $3",
+        [other.userId, other.paymentMethodId, transactionId]
+      )
     ).rejects.toMatchObject({
       driverError: {
         code: "23503",

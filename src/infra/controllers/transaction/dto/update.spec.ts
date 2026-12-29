@@ -61,6 +61,7 @@ describe("UpdateTransactionBodyDto", () => {
     amount: 35,
     transactionDate: "2026-04-30",
     originId: 1,
+    paymentMethodId: 101,
     categoriesIds: [],
     subCategoriesIds: []
   };

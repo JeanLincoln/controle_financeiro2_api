@@ -2,6 +2,7 @@ import {
   calendarDate,
   MAX_INSTALLMENTS
 } from "@utils/transaction/installment-schedule";
+import { MAX_TRANSACTION_ID } from "@domain/repositories/transaction.repository";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform, Type } from "class-transformer";
 import {
@@ -27,6 +28,18 @@ class TransactionInstallmentsDto {
 }
 
 export class CreateTransactionDto extends TransactionFieldsDto {
+  @ApiProperty({
+    example: 1,
+    minimum: 1,
+    maximum: MAX_TRANSACTION_ID,
+    description: "ID de um método de pagamento ativo do usuário."
+  })
+  @Transform(({ obj }) => obj.paymentMethodId, { toClassOnly: true })
+  @IsInt()
+  @Min(1)
+  @Max(MAX_TRANSACTION_ID)
+  paymentMethodId: number;
+
   @Transform(({ obj, value }) => {
     if (obj.installments === undefined || obj.transactionDate instanceof Date) {
       return value;

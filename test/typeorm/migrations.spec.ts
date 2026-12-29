@@ -15,6 +15,7 @@ import { CreateAuthorizationCatalog1797852012522 } from "../../typeorm/migration
 import { CreatePlatformAuthorizationAudit1797853656389 } from "../../typeorm/migrations/1797853656389-create-platform-authorization-audit";
 import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
 import { CreatePaymentMethodsTable1798491571857 } from "../../typeorm/migrations/1798491571857-create-payment-methods-table";
+import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -49,6 +50,39 @@ function setup() {
 }
 
 describe("schema migrations", () => {
+  it("requires an owned payment method on transactions and undoes the constraint on rollback", async () => {
+    const { runner, operations } = setup();
+    const migration = new RequireTransactionPaymentMethod1798557271273();
+    await migration.up(runner);
+
+    expect(operations.addColumn).toHaveBeenCalledWith(
+      "transactions",
+      expect.objectContaining({
+        name: "payment_method_id",
+        type: "int",
+        isNullable: false
+      })
+    );
+    expect(operations.createForeignKey).toHaveBeenCalledWith(
+      "transactions",
+      expect.objectContaining({
+        columnNames: ["payment_method_id", "user_id"],
+        referencedTableName: "payment_methods",
+        referencedColumnNames: ["id", "user_id"],
+        onDelete: "NO ACTION"
+      })
+    );
+    await migration.down(runner);
+    expect(operations.dropColumn).toHaveBeenCalledWith(
+      "transactions",
+      "payment_method_id"
+    );
+    expect(operations.dropUniqueConstraint).toHaveBeenCalledWith(
+      "payment_methods",
+      "uq_payment_methods_id_user"
+    );
+  });
+
   it("creates the private method catalog and drops it on rollback", async () => {
     const { runner, schema, operations } = setup();
     const migration = new CreatePaymentMethodsTable1798491571857();

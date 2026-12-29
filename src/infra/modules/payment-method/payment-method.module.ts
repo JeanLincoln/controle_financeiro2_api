@@ -18,6 +18,7 @@ import { PaginationModule } from "../pagination/pagination.module";
     CreatePaymentMethodUseCase,
     UpdatePaymentMethodUseCase,
     ArchivePaymentMethodUseCase
-  ]
+  ],
+  exports: [FindPaymentMethodByIdUseCase]
 })
 export class PaymentMethodModule {}

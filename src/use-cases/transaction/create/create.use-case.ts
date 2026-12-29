@@ -1,4 +1,5 @@
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
+import { FindPaymentMethodByIdUseCase } from "@use-cases/payment-method/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
 import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import {
@@ -14,23 +15,25 @@ import {
   TransactionDuplicateConfirmationError,
   TransactionRelationIds,
   TransactionRelations,
-  TransactionRepository
+  TransactionRepository,
+  TransactionWriteError
 } from "@domain/repositories/transaction.repository";
 import {
   BadRequestException,
   ConflictException,
-  Injectable
+  Injectable,
+  NotFoundException
 } from "@nestjs/common";
 import { installmentSchedule } from "@utils/transaction/installment-schedule";
 
 interface CreateTransactionInput {
   userId: number;
-  relationIds: TransactionRelationIds;
+  relationIds: TransactionRelationIds & { paymentMethodId: number };
   input: CreateTransactionData;
 }
 
-interface CreateTransactionInstallmentsParams extends CreateTransactionParams {
-  count: number;
+interface PersistTransactionCreationParams extends CreateTransactionParams {
+  installments?: CreateTransactionData["installments"];
 }
 
 interface BuildInstallmentScheduleParams {
@@ -40,6 +43,7 @@ interface BuildInstallmentScheduleParams {
 }
 
 interface BuildCreationRequestParams {
+  paymentMethodId: number;
   data: CreateOrUpdateAllTransactionProps;
   relations: TransactionRelations;
   key: string;
@@ -52,7 +56,8 @@ export class CreateTransactionUseCase {
     private readonly transactionRepository: TransactionRepository,
     private readonly findOriginByIdUseCase: FindOriginByIdUseCase,
     private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase,
-    private readonly findSubCategoryByIdUseCase: FindSubCategoryByIdUseCase
+    private readonly findSubCategoryByIdUseCase: FindSubCategoryByIdUseCase,
+    private readonly findPaymentMethodByIdUseCase: FindPaymentMethodByIdUseCase
   ) {}
 
   async execute({
@@ -60,7 +65,8 @@ export class CreateTransactionUseCase {
     relationIds,
     input
   }: CreateTransactionInput): Promise<InstallmentCreateResult | void> {
-    const { originId, categoriesIds, subCategoriesIds } = relationIds;
+    const { originId, paymentMethodId, categoriesIds, subCategoriesIds } =
+      relationIds;
     const origin = await this.findOriginByIdUseCase.execute({
       userId,
       originId
@@ -76,59 +82,52 @@ export class CreateTransactionUseCase {
       subCategoriesIds
     });
 
+    await this.findPaymentMethodByIdUseCase.execute({
+      userId,
+      paymentMethodId
+    });
     const relations = { origin, categories, subCategories };
     const { idempotencyKey, installments, confirmDuplicate, ...data } = input;
 
     try {
       const request = this.buildCreationRequest({
+        paymentMethodId,
         data,
         relations,
         key: idempotencyKey,
         count: installments?.count
       });
-      if (installments) {
-        return await this.createInstallments({
-          userId,
-          relations,
-          data,
-          request,
-          confirmDuplicate,
-          count: installments.count
-        });
-      }
-
-      await this.transactionRepository.create({
+      return await this.persistCreation({
         userId,
+        paymentMethodId,
         relations,
         data,
         request,
-        confirmDuplicate
+        confirmDuplicate,
+        installments
       });
     } catch (error) {
       this.handleCreationError({ error });
     }
   }
 
-  private async createInstallments({
-    userId,
-    relations,
-    data,
-    request,
-    confirmDuplicate,
-    count
-  }: CreateTransactionInstallmentsParams): Promise<InstallmentCreateResult> {
+  private async persistCreation({
+    installments,
+    ...params
+  }: PersistTransactionCreationParams): Promise<InstallmentCreateResult | void> {
+    if (!installments) {
+      return this.transactionRepository.create(params);
+    }
+
+    const { data } = params;
     const schedule = this.buildInstallmentSchedule({
       amount: data.amount,
       transactionDate: data.transactionDate,
-      count
+      count: installments.count
     });
 
     return this.transactionRepository.createInstallments({
-      userId,
-      relations,
-      data,
-      request,
-      confirmDuplicate,
+      ...params,
       schedule
     });
   }
@@ -159,10 +158,17 @@ export class CreateTransactionUseCase {
     if (error instanceof FinancialCommandConflictError) {
       throw new ConflictException({ message: error.message });
     }
-    throw error;
+    if (!(error instanceof TransactionWriteError)) {
+      throw error;
+    }
+    if (error.kind === "notFound") {
+      throw new NotFoundException({ message: error.message });
+    }
+    throw new BadRequestException({ message: error.message });
   }
 
   private buildCreationRequest({
+    paymentMethodId,
     data,
     relations,
     key,
@@ -177,6 +183,7 @@ export class CreateTransactionUseCase {
       transactionDate: data.transactionDate.toISOString(),
       installmentsCount: count ?? null,
       originId: origin.id,
+      paymentMethodId,
       categoriesIds: categories.map(({ id }) => id).sort((a, b) => a - b),
       subCategoriesIds: subCategories.map(({ id }) => id).sort((a, b) => a - b)
     };

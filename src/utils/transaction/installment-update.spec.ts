@@ -3,7 +3,7 @@ import {
   TransactionType
 } from "@domain/entities/transaction.entity";
 import {
-  InstallmentRepositoryError,
+  TransactionWriteError,
   InstallmentScope
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
@@ -123,7 +123,7 @@ describe("applyInstallmentUpdate", () => {
         input: { ...input, transactionDate: new Date("9999-12-31") }
       })
     ).toThrow(
-      new InstallmentRepositoryError({
+      new TransactionWriteError({
         kind: "badRequest",
         message: "Cronograma ultrapassa o limite de datas."
       })
