@@ -8,6 +8,12 @@ export class PaymentMethodDto implements PaymentMethodItem {
   @ApiProperty({ example: "Pix" })
   name: string;
 
+  @ApiProperty({ example: "#06b6d4" })
+  color: string;
+
+  @ApiProperty({ example: "QrCode" })
+  icon: string;
+
   @ApiProperty({ example: true })
   isActive: boolean;
 }

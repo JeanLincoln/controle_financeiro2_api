@@ -1,6 +1,7 @@
 import {
   PaymentMethodReference,
-  PaymentMethodRepository
+  PaymentMethodRepository,
+  PaymentMethodWriteFields
 } from "@domain/repositories/payment-method.repository";
 import {
   ConflictException,
@@ -15,7 +16,7 @@ export class UpdatePaymentMethodUseCase {
   ) {}
 
   async execute(
-    input: PaymentMethodReference & { name: string }
+    input: PaymentMethodReference & PaymentMethodWriteFields
   ): Promise<void> {
     const result = await this.paymentMethodRepository.update(input);
     if (result === "nameTaken") {

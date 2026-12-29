@@ -6,6 +6,8 @@ export const PAYMENT_METHOD_MOCK: PaymentMethod = {
   userId: USER_MOCK.id,
   user: USER_MOCK,
   name: "Pix",
+  color: "#06b6d4",
+  icon: "QrCode",
   defaultCode: "PIX",
   isActive: true,
   createdAt: new Date("2025-01-01"),

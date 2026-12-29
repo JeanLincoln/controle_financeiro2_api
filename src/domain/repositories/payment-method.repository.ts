@@ -4,7 +4,12 @@ import {
   RepositoryToPaginationReturn
 } from "@domain/entities/common/pagination.entity";
 
-export type PaymentMethodItem = Pick<PaymentMethod, "id" | "name" | "isActive">;
+export type PaymentMethodWriteFields = Pick<
+  PaymentMethod,
+  "name" | "color" | "icon"
+>;
+export type PaymentMethodItem = PaymentMethodWriteFields &
+  Pick<PaymentMethod, "id" | "isActive">;
 
 export interface PaymentMethodReference {
   userId: number;
@@ -26,13 +31,12 @@ export abstract class PaymentMethodRepository {
     params: PaymentMethodReference
   ): Promise<PaymentMethodItem | null>;
 
-  abstract create(params: {
-    userId: number;
-    name: string;
-  }): Promise<PaymentMethodItem | null>;
+  abstract create(
+    params: PaymentMethodWriteFields & { userId: number }
+  ): Promise<PaymentMethodItem | null>;
 
   abstract update(
-    params: PaymentMethodReference & { name: string }
+    params: PaymentMethodReference & PaymentMethodWriteFields
   ): Promise<"updated" | "notFound" | "nameTaken">;
 
   abstract archive(params: PaymentMethodReference): Promise<boolean>;

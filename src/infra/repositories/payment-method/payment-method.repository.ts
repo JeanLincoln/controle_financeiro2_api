@@ -4,7 +4,8 @@ import {
   PaymentMethodFindAllToRepositoryParams,
   PaymentMethodItem,
   PaymentMethodReference,
-  PaymentMethodRepository
+  PaymentMethodRepository,
+  PaymentMethodWriteFields
 } from "@domain/repositories/payment-method.repository";
 import { InjectRepository } from "@nestjs/typeorm";
 import { QueryFailedError, Repository } from "typeorm";
@@ -45,32 +46,29 @@ export class TypeOrmPaymentMethodRepository implements PaymentMethodRepository {
     });
   }
 
-  async create({
-    userId,
-    name
-  }: {
-    userId: number;
-    name: string;
-  }): Promise<PaymentMethodItem | null> {
+  async create(
+    input: PaymentMethodWriteFields & { userId: number }
+  ): Promise<PaymentMethodItem | null> {
     const method = await this.writeWithUniqueName(() =>
-      this.paymentMethods.save({ userId, name })
+      this.paymentMethods.save(input)
     );
     if (!method) return null;
 
-    return { id: method.id, name: method.name, isActive: method.isActive };
+    const { id, name, color, icon, isActive } = method;
+    return { id, name, color, icon, isActive };
   }
 
   async update({
     userId,
     paymentMethodId,
-    name
-  }: PaymentMethodReference & { name: string }): Promise<
+    ...fields
+  }: PaymentMethodReference & PaymentMethodWriteFields): Promise<
     "updated" | "notFound" | "nameTaken"
   > {
     const result = await this.writeWithUniqueName(() =>
       this.paymentMethods.update(
         { id: paymentMethodId, userId, isActive: true },
-        { name }
+        fields
       )
     );
     if (!result) return "nameTaken";

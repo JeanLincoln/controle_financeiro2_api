@@ -16,6 +16,7 @@ import { CreatePlatformAuthorizationAudit1797853656389 } from "../../typeorm/mig
 import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migrations/1798489962037-rename-financial-command-receipts";
 import { CreatePaymentMethodsTable1798491571857 } from "../../typeorm/migrations/1798491571857-create-payment-methods-table";
 import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
+import { AddPaymentMethodAppearance1798566200523 } from "../../typeorm/migrations/1798566200523-add-payment-method-appearance";
 
 function setup() {
   const schema = new Map<string, Table>();
@@ -44,12 +45,42 @@ function setup() {
     dropUniqueConstraint: jest.fn().mockResolvedValue(undefined),
     changeColumn: jest.fn().mockResolvedValue(undefined),
     addColumn: jest.fn().mockResolvedValue(undefined),
-    dropColumn: jest.fn().mockResolvedValue(undefined)
+    dropColumn: jest.fn().mockResolvedValue(undefined),
+    addColumns: jest.fn().mockResolvedValue(undefined),
+    dropColumns: jest.fn().mockResolvedValue(undefined)
   };
   return { schema, operations, runner: operations as unknown as QueryRunner };
 }
 
 describe("schema migrations", () => {
+  it("adds required payment method appearance and rolls back only those columns", async () => {
+    const { runner, operations } = setup();
+    const migration = new AddPaymentMethodAppearance1798566200523();
+
+    await migration.up(runner);
+    expect(operations.addColumns).toHaveBeenCalledWith("payment_methods", [
+      expect.objectContaining({
+        name: "color",
+        length: "7",
+        isNullable: false
+      }),
+      expect.objectContaining({
+        name: "icon",
+        length: "255",
+        isNullable: false
+      })
+    ]);
+    expect(operations.query).toHaveBeenCalledWith(
+      expect.stringContaining("WHERE method.default_code = preset.code")
+    );
+
+    await migration.down(runner);
+    expect(operations.dropColumns).toHaveBeenCalledWith("payment_methods", [
+      "color",
+      "icon"
+    ]);
+  });
+
   it("requires an owned payment method on transactions and undoes the constraint on rollback", async () => {
     const { runner, operations } = setup();
     const migration = new RequireTransactionPaymentMethod1798557271273();

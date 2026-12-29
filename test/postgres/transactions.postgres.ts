@@ -43,6 +43,9 @@ import { RenameFinancialCommandReceipts1798489962037 } from "../../typeorm/migra
 
 import { RequireTransactionPaymentMethod1798557271273 } from "../../typeorm/migrations/1798557271273-require-transaction-payment-method";
 
+import { AddPaymentMethodAppearance1798566200523 } from "../../typeorm/migrations/1798566200523-add-payment-method-appearance";
+
+const fallbackPaymentAppearance = { color: "#6b7280", icon: "Wallet" };
 const firstDate = "2025-01-31";
 const amount = 10.01;
 
@@ -516,6 +519,53 @@ describe("application schema on PostgreSQL", () => {
     expect(paymentMethodChanges).toEqual([]);
   });
 
+  it("fills appearance for existing methods and keeps their transaction links", async () => {
+    const purchase = await createPurchaseFixture({ dataSource });
+    const { groupId } = await repository.createInstallments(purchase);
+    const runner = dataSource.createQueryRunner();
+    const migration = new AddPaymentMethodAppearance1798566200523();
+    await runner.startTransaction();
+    try {
+      await migration.down(runner);
+      const [legacy] = await runner.manager.query<{ id: number }[]>(
+        `INSERT INTO payment_methods (user_id, name, default_code, is_active)
+         VALUES ($1, 'Pix renomeado', 'PIX', false)
+         RETURNING id`,
+        [purchase.userId]
+      );
+      await migration.up(runner);
+
+      const methods = runner.manager.getRepository(PaymentMethod);
+      await expect(
+        methods.findOneByOrFail({ id: legacy.id })
+      ).resolves.toMatchObject({
+        userId: purchase.userId,
+        name: "Pix renomeado",
+        defaultCode: "PIX",
+        isActive: false,
+        color: "#06b6d4",
+        icon: "QrCode"
+      });
+      await expect(
+        methods.findOneByOrFail({ id: purchase.paymentMethodId })
+      ).resolves.toMatchObject({
+        name: "Pix de teste",
+        defaultCode: null,
+        isActive: true,
+        ...fallbackPaymentAppearance
+      });
+      await expect(
+        runner.manager.getRepository(Transaction).countBy({
+          installmentGroupId: groupId,
+          paymentMethodId: purchase.paymentMethodId
+        })
+      ).resolves.toBe(2);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
+  });
+
   it("provisions personal defaults and preserves renamed and archived methods on replay", async () => {
     const users = new TypeOrmUserRepository(dataSource.getRepository(User));
     const methods = dataSource.getRepository(PaymentMethod);
@@ -538,12 +588,12 @@ describe("application schema on PostgreSQL", () => {
       take: 10
     });
     expect(total).toBe(5);
-    expect(defaults.map(({ name }) => name)).toEqual([
-      "Cartão de crédito",
-      "Cartão de débito",
-      "Dinheiro",
-      "Pix",
-      "Vale-alimentação"
+    expect(defaults).toMatchObject([
+      { name: "Cartão de crédito", color: "#3b82f6", icon: "CreditCard" },
+      { name: "Cartão de débito", color: "#8b5cf6", icon: "WalletCards" },
+      { name: "Dinheiro", color: "#22c55e", icon: "Banknote" },
+      { name: "Pix", color: "#06b6d4", icon: "QrCode" },
+      { name: "Vale-alimentação", color: "#f97316", icon: "Utensils" }
     ]);
     expect(defaults.every(({ isActive }) => isActive)).toBe(true);
     const pix = await methods.findOneByOrFail({
@@ -557,28 +607,43 @@ describe("application schema on PostgreSQL", () => {
     const pixReference = { userId: user.id, paymentMethodId: pix.id };
 
     await expect(
-      catalog.create({ userId: user.id, name: "Pix" })
+      catalog.create({
+        userId: user.id,
+        name: "Pix",
+        ...fallbackPaymentAppearance
+      })
     ).resolves.toBeNull();
     await expect(
       catalog.update({
         userId: user.id,
         paymentMethodId: credit.id,
-        name: "Pix"
+        name: "Pix",
+        ...fallbackPaymentAppearance
       })
     ).resolves.toBe("nameTaken");
+    const customized = {
+      name: "Crédito pessoal",
+      color: "#ec4899",
+      icon: "Receipt"
+    };
     await expect(
       catalog.update({
         userId: user.id,
         paymentMethodId: credit.id,
-        name: "Crédito pessoal"
+        ...customized
       })
     ).resolves.toBe("updated");
     await expect(catalog.archive(pixReference)).resolves.toBe(true);
     await expect(catalog.archive(pixReference)).resolves.toBe(true);
-    const replacement = await catalog.create({ userId: user.id, name: "Pix" });
+    const replacement = await catalog.create({
+      userId: user.id,
+      name: "Pix",
+      ...fallbackPaymentAppearance
+    });
     expect(replacement).toEqual({
       id: expect.any(Number),
       name: "Pix",
+      ...fallbackPaymentAppearance,
       isActive: true
     });
     expect(replacement?.id).not.toBe(pix.id);
@@ -589,13 +654,15 @@ describe("application schema on PostgreSQL", () => {
     await expect(catalog.findById(pixReference)).resolves.toEqual({
       id: pix.id,
       name: "Pix",
+      color: "#06b6d4",
+      icon: "QrCode",
       isActive: false
     });
     await expect(
       catalog.findById({ userId: user.id, paymentMethodId: credit.id })
     ).resolves.toEqual({
       id: credit.id,
-      name: "Crédito pessoal",
+      ...customized,
       isActive: true
     });
     await expect(
@@ -621,7 +688,11 @@ describe("application schema on PostgreSQL", () => {
     const otherReference = { userId: other.id, paymentMethodId: pix.id };
     await expect(catalog.findById(otherReference)).resolves.toBeNull();
     await expect(
-      catalog.update({ ...otherReference, name: "Outro" })
+      catalog.update({
+        ...otherReference,
+        name: "Outro",
+        ...fallbackPaymentAppearance
+      })
     ).resolves.toBe("notFound");
     await expect(catalog.archive(otherReference)).resolves.toBe(false);
     const otherCatalog = await catalog.findAll({
@@ -894,13 +965,14 @@ describe("application schema on PostgreSQL", () => {
       paymentMethod: {
         id: owner.paymentMethodId,
         name: "Pix de teste",
+        ...fallbackPaymentAppearance,
         isActive: true
       }
     });
     const detail = await repository.findById({ transactionId: saved.id });
     expect(
       Object.keys(JSON.parse(JSON.stringify(detail!.paymentMethod))).sort()
-    ).toEqual(["id", "isActive", "name"]);
+    ).toEqual(["color", "icon", "id", "isActive", "name"]);
 
     await expect(
       dataSource.query(
@@ -963,7 +1035,9 @@ describe("application schema on PostgreSQL", () => {
     );
     const replacement = await methods.create({
       userId,
-      name: "Cartão pessoal"
+      name: "Cartão pessoal",
+      color: "#3b82f6",
+      icon: "CreditCard"
     });
     const original = await repository.createInstallments(purchase);
     const page = { userId, groupId: original.groupId, skip: 0, take: 2 };
@@ -974,6 +1048,7 @@ describe("application schema on PostgreSQL", () => {
       expect(row.paymentMethod).toEqual({
         id: paymentMethodId,
         name: "Pix de teste",
+        ...fallbackPaymentAppearance,
         isActive: true
       });
     }

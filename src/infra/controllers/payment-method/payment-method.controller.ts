@@ -91,12 +91,14 @@ export class PaymentMethodController {
   ) {
     return this.createPaymentMethodUseCase.execute({
       userId: req.user.id,
-      name: body.name
+      name: body.name,
+      color: body.color,
+      icon: body.icon
     });
   }
 
   @Put(":paymentMethodId")
-  @ApiOkResponse({ description: "Método renomeado." })
+  @ApiOkResponse({ description: "Método de pagamento atualizado." })
   @ApiBadRequestResponse({ description: "Corpo ou identificador inválido." })
   @ApiNotFoundResponse({
     description: "Método ativo indisponível para o usuário."
@@ -112,7 +114,9 @@ export class PaymentMethodController {
     return this.updatePaymentMethodUseCase.execute({
       userId: req.user.id,
       paymentMethodId: params.paymentMethodId,
-      name: body.name
+      name: body.name,
+      color: body.color,
+      icon: body.icon
     });
   }
 

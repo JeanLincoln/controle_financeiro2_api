@@ -413,7 +413,13 @@ describe("TypeOrmTransactionRepository", () => {
         where: { id: first.id },
         select: {
           user: expect.not.objectContaining({ password: true }),
-          paymentMethod: { id: true, name: true, isActive: true }
+          paymentMethod: {
+            id: true,
+            name: true,
+            color: true,
+            icon: true,
+            isActive: true
+          }
         }
       })
     );

@@ -28,6 +28,12 @@ export class PaymentMethod {
   @Column({ type: "varchar", length: 100 })
   name: string;
 
+  @Column({ type: "varchar", length: 7, default: "#6b7280" })
+  color: string;
+
+  @Column({ type: "varchar", length: 255, default: "Wallet" })
+  icon: string;
+
   @Column({
     name: "default_code",
     type: "varchar",

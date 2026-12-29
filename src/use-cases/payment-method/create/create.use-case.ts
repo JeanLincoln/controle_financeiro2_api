@@ -1,6 +1,7 @@
 import {
   PaymentMethodItem,
-  PaymentMethodRepository
+  PaymentMethodRepository,
+  PaymentMethodWriteFields
 } from "@domain/repositories/payment-method.repository";
 import { ConflictException, Injectable } from "@nestjs/common";
 
@@ -10,14 +11,10 @@ export class CreatePaymentMethodUseCase {
     private readonly paymentMethodRepository: PaymentMethodRepository
   ) {}
 
-  async execute({
-    userId,
-    name
-  }: {
-    userId: number;
-    name: string;
-  }): Promise<PaymentMethodItem> {
-    const method = await this.paymentMethodRepository.create({ userId, name });
+  async execute(
+    input: PaymentMethodWriteFields & { userId: number }
+  ): Promise<PaymentMethodItem> {
+    const method = await this.paymentMethodRepository.create(input);
     if (!method) {
       throw new ConflictException(
         "Já existe um método de pagamento ativo com esse nome."

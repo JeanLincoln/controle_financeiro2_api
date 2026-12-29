@@ -465,13 +465,24 @@ describe("API routes", () => {
   );
 
   const paymentMethodsUrl = "/payment-methods";
-  const paymentMethod = { id: 12, name: "Pix", isActive: true };
+  const paymentAppearance = { color: "#06b6d4", icon: "QrCode" };
+  const paymentMethod = {
+    id: 12,
+    name: "Pix",
+    ...paymentAppearance,
+    isActive: true
+  };
   const paymentMethodUrl = `${paymentMethodsUrl}/${paymentMethod.id}`;
 
   it("lists only the authenticated user's active methods by default and can include archived methods", async () => {
     const client = request(context.app!.getHttpServer());
     const { findAndCount } = context.fixtures!.paymentMethodOrm;
-    const archived = { id: 13, name: "Boleto", isActive: false };
+    const archived = {
+      id: 13,
+      name: "Boleto",
+      ...paymentAppearance,
+      isActive: false
+    };
     await client.get(paymentMethodsUrl).expect(401);
 
     findAndCount.mockResolvedValueOnce([[paymentMethod], 3]);
@@ -486,7 +497,7 @@ describe("API routes", () => {
     });
     expect(findAndCount).toHaveBeenLastCalledWith({
       where: { userId: USER_MOCK.id, isActive: true },
-      select: { id: true, name: true, isActive: true },
+      select: { id: true, name: true, color: true, icon: true, isActive: true },
       order: { name: "ASC", id: "ASC" },
       skip: 1,
       take: 1
@@ -525,7 +536,7 @@ describe("API routes", () => {
     expect(findAndCount).toHaveBeenCalledTimes(3);
   });
 
-  it("creates a private method from the name and reads it by ID, including after archive", async () => {
+  it("creates a private method with its appearance and reads it by ID, including after archive", async () => {
     const client = request(context.app!.getHttpServer());
     const { save, findOne } = context.fixtures!.paymentMethodOrm;
     save.mockResolvedValueOnce({
@@ -537,9 +548,13 @@ describe("API routes", () => {
     await client
       .post(paymentMethodsUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "  Pix  " })
+      .send({ name: "  Pix  ", ...paymentAppearance })
       .expect(201, paymentMethod);
-    expect(save).toHaveBeenCalledWith({ name: "Pix", userId: USER_MOCK.id });
+    expect(save).toHaveBeenCalledWith({
+      name: "Pix",
+      userId: USER_MOCK.id,
+      ...paymentAppearance
+    });
 
     const archived = { ...paymentMethod, isActive: false };
     findOne.mockResolvedValueOnce(archived);
@@ -549,19 +564,27 @@ describe("API routes", () => {
       .expect(200, archived);
     expect(findOne).toHaveBeenCalledWith({
       where: { id: paymentMethod.id, userId: USER_MOCK.id },
-      select: { id: true, name: true, isActive: true }
+      select: { id: true, name: true, color: true, icon: true, isActive: true }
     });
   });
 
   it.each([
     {},
-    { name: null },
-    { name: "  " },
-    { name: 5 },
-    { name: "a".repeat(101) },
-    { name: "Pix", userId: USER_MOCK_2.id },
-    { name: "Pix", isActive: false },
-    { name: "Pix", defaultCode: "PIX" }
+    { ...paymentAppearance, name: null },
+    { ...paymentAppearance, name: "  " },
+    { ...paymentAppearance, name: 5 },
+    { ...paymentAppearance, name: "a".repeat(101) },
+    { name: "Pix", icon: "QrCode" },
+    { name: "Pix", color: "#06b6d4" },
+    { ...paymentAppearance, name: "Pix", color: "#abc" },
+    { ...paymentAppearance, name: "Pix", color: "invalid" },
+    { ...paymentAppearance, name: "Pix", icon: "" },
+    { ...paymentAppearance, name: "Pix", icon: " " },
+    { ...paymentAppearance, name: "Pix", icon: true },
+    { ...paymentAppearance, name: "Pix", icon: "a".repeat(256) },
+    { ...paymentAppearance, name: "Pix", userId: USER_MOCK_2.id },
+    { ...paymentAppearance, name: "Pix", isActive: false },
+    { ...paymentAppearance, name: "Pix", defaultCode: "PIX" }
   ])("rejects invalid create and update method fields: %o", async (body) => {
     const client = request(context.app!.getHttpServer());
     await client
@@ -579,7 +602,7 @@ describe("API routes", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it("renames an active method and returns a conflict for an occupied name", async () => {
+  it("updates an active method and returns a conflict for an occupied name", async () => {
     const client = request(context.app!.getHttpServer());
     const { save, update } = context.fixtures!.paymentMethodOrm;
     const duplicateName = new QueryFailedError(
@@ -594,32 +617,33 @@ describe("API routes", () => {
       .mockResolvedValueOnce({ affected: 1 })
       .mockRejectedValueOnce(duplicateName);
     save.mockRejectedValueOnce(duplicateName);
+    const updated = { name: "Transferência", color: "#8b5cf6", icon: "Wallet" };
 
     await client
       .put(paymentMethodUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "Transferência" })
+      .send(updated)
       .expect(200, "");
     expect(update).toHaveBeenCalledWith(
       { id: paymentMethod.id, userId: USER_MOCK.id, isActive: true },
-      { name: "Transferência" }
+      updated
     );
     await client
       .put(paymentMethodUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "Cartão de crédito" })
+      .send({ name: "Cartão de crédito", ...paymentAppearance })
       .expect(409);
     await client
       .post(paymentMethodsUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "Pix" })
+      .send({ name: "Pix", ...paymentAppearance })
       .expect(409);
 
     save.mockRejectedValueOnce(new Error("database unavailable"));
     await client
       .post(paymentMethodsUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "Boleto" })
+      .send({ name: "Boleto", ...paymentAppearance })
       .expect(500);
   });
 
@@ -651,7 +675,7 @@ describe("API routes", () => {
     await client
       .put(paymentMethodUrl)
       .set("Cookie", context.cookie!)
-      .send({ name: "Outro nome" })
+      .send({ name: "Outro nome", ...paymentAppearance })
       .expect(404);
   });
 
@@ -673,7 +697,7 @@ describe("API routes", () => {
     await client
       .put(paymentMethodUrl)
       .set("Cookie", context.otherCookie!)
-      .send({ name: "Cartão" })
+      .send({ name: "Cartão", ...paymentAppearance })
       .expect(404);
     await client
       .delete(paymentMethodUrl)
@@ -683,7 +707,8 @@ describe("API routes", () => {
       expect.objectContaining({ where: otherMethod })
     );
     expect(update).toHaveBeenNthCalledWith(1, otherActiveMethod, {
-      name: "Cartão"
+      name: "Cartão",
+      ...paymentAppearance
     });
     expect(update).toHaveBeenNthCalledWith(2, otherActiveMethod, {
       isActive: false
