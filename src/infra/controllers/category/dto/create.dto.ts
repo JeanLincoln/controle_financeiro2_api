@@ -1,8 +1,31 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Transform } from "class-transformer";
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min
+} from "class-validator";
 
 export class CreateCategoryDto {
+  @ApiPropertyOptional({
+    type: "integer",
+    nullable: true,
+    minimum: 1,
+    maximum: 2_147_483_647,
+    description:
+      "Active parent category ID. Null places the category at the root. On update, omitting it keeps the current parent."
+  })
+  @Transform(({ obj }) => obj.parentId, { toClassOnly: true })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(2_147_483_647)
+  parentId?: number | null;
+
   @ApiProperty({ example: "Food", maxLength: 100 })
   @Transform(({ obj }) => obj.name, { toClassOnly: true })
   @IsString()

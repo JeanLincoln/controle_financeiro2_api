@@ -459,6 +459,390 @@ describe("application schema on PostgreSQL", () => {
     });
   });
 
+  describe("private category hierarchy", () => {
+    const appearance = { color: "#aabbcc", icon: "cart" };
+    let user: User;
+    let categories: TypeOrmCategoryRepository;
+
+    beforeEach(async () => {
+      user = await dataSource.getRepository(User).save(registrationFixture());
+      categories = new TypeOrmCategoryRepository(
+        dataSource.getRepository(Category)
+      );
+    });
+
+    it("returns stable search matches and their out-of-page ancestors within the owner's catalog", async () => {
+      const { id: root } = await categories.create(user, {
+        name: "Consumo",
+        ...appearance
+      });
+      const { id: branch } = await categories.create(user, {
+        name: "Presentes",
+        parentId: root,
+        ...appearance
+      });
+      const { id: first } = await categories.create(user, {
+        name: "Café",
+        parentId: branch,
+        ...appearance
+      });
+      const { id: second } = await categories.create(user, {
+        name: "Cafe",
+        ...appearance
+      });
+      const { id: third } = await categories.create(user, {
+        name: "Café Especial",
+        parentId: branch,
+        ...appearance
+      });
+      const otherUser = await dataSource
+        .getRepository(User)
+        .save(registrationFixture());
+      await categories.create(otherUser, { name: "Café", ...appearance });
+      await dataSource
+        .getRepository(Category)
+        .update(second, { archivedAt: new Date() });
+
+      const search = { userId: user.id, search: "  CAFÉ  ", take: 1 };
+      await expect(categories.findAll({ ...search, skip: 0 })).resolves.toEqual(
+        {
+          data: [
+            {
+              id: first,
+              name: "Café",
+              parentId: branch,
+              isArchived: false,
+              description: null,
+              ...appearance
+            }
+          ],
+          ancestors: [
+            {
+              id: root,
+              name: "Consumo",
+              parentId: null,
+              isArchived: false,
+              description: null,
+              ...appearance
+            },
+            {
+              id: branch,
+              name: "Presentes",
+              parentId: root,
+              isArchived: false,
+              description: null,
+              ...appearance
+            }
+          ],
+          total: 3
+        }
+      );
+      await expect(
+        categories.findAll({ ...search, skip: 1 })
+      ).resolves.toMatchObject({
+        data: [{ id: second, parentId: null, isArchived: true }],
+        ancestors: [],
+        total: 3
+      });
+      await expect(
+        categories.findAll({ ...search, take: 3, skip: 0 })
+      ).resolves.toMatchObject({
+        data: [{ id: first }, { id: second }, { id: third }],
+        ancestors: [{ id: root }, { id: branch }]
+      });
+      await expect(categories.findAll({ ...search, skip: 3 })).resolves.toEqual(
+        {
+          data: [],
+          ancestors: [],
+          total: 3
+        }
+      );
+      await expect(
+        categories.findAll({ userId: user.id, take: 10, skip: 0 })
+      ).resolves.toMatchObject({
+        ancestors: [],
+        total: 5
+      });
+      await expect(
+        categories.findAll({ ...search, search: "%", skip: 0 })
+      ).resolves.toEqual({
+        data: [],
+        ancestors: [],
+        total: 0
+      });
+      await expect(
+        categories.create(user, {
+          name: "Filha",
+          parentId: second,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "parent_not_found" });
+    });
+
+    it("moves a branch to the root, preserving descendants, direct transaction links and omitted parents", async () => {
+      const purchase = await createPurchaseFixture({ dataSource });
+      const owner = await dataSource
+        .getRepository(User)
+        .findOneByOrFail({ id: purchase.userId });
+      const { id: root } = await categories.create(owner, {
+        name: "Moradia",
+        ...appearance
+      });
+      const { id: branch } = await categories.create(owner, {
+        name: "Manutenção",
+        parentId: root,
+        ...appearance
+      });
+      const { id: child } = await categories.create(owner, {
+        name: "Elétrica",
+        parentId: branch,
+        ...appearance
+      });
+      const childEntity = await dataSource
+        .getRepository(Category)
+        .findOneByOrFail({ id: child });
+      const { groupId } = await repository.createInstallments({
+        ...purchase,
+        relations: { ...purchase.relations, categories: [childEntity] }
+      });
+      const searchBranch = () =>
+        categories.findAll({
+          userId: owner.id,
+          search: "Elétrica",
+          take: 10,
+          skip: 0
+        });
+      await categories.update(branch, owner.id, {
+        name: "Manutenção Predial",
+        ...appearance
+      });
+      await expect(searchBranch()).resolves.toMatchObject({
+        ancestors: [
+          { id: branch, parentId: root },
+          { id: root, parentId: null }
+        ]
+      });
+      await categories.update(branch, owner.id, {
+        name: "Manutenção Predial",
+        parentId: null,
+        ...appearance
+      });
+      await expect(searchBranch()).resolves.toMatchObject({
+        data: [{ id: child, parentId: branch }],
+        ancestors: [{ id: branch, parentId: null }]
+      });
+      const installments = await dataSource.getRepository(Transaction).find({
+        where: { installmentGroupId: groupId },
+        relations: { categories: true }
+      });
+      expect(
+        installments.map(({ categories: assigned }) =>
+          assigned.map(({ id }) => id)
+        )
+      ).toEqual([[child], [child]]);
+      await expect(
+        categories.delete({ id: branch, userId: owner.id })
+      ).rejects.toMatchObject({
+        reason: "category_in_use"
+      });
+      await expect(
+        categories.delete({ id: child, userId: owner.id })
+      ).rejects.toMatchObject({
+        reason: "category_in_use"
+      });
+    });
+
+    it("rejects foreign and missing parents, self-parenting and duplicate names atomically", async () => {
+      const { id: root } = await categories.create(user, {
+        name: "Poupança",
+        ...appearance
+      });
+      const { id: branch } = await categories.create(user, {
+        name: "Reserva",
+        ...appearance
+      });
+      const { id: child } = await categories.create(user, {
+        name: "Poupança",
+        parentId: branch,
+        ...appearance
+      });
+      const otherUser = await dataSource
+        .getRepository(User)
+        .save(registrationFixture());
+      const { id: foreignParent } = await categories.create(otherUser, {
+        name: "Outra conta",
+        ...appearance
+      });
+
+      for (const parentId of [foreignParent, 2_147_483_647]) {
+        await expect(
+          categories.create(user, {
+            name: "Nova categoria",
+            parentId,
+            ...appearance
+          })
+        ).rejects.toMatchObject({ reason: "parent_not_found" });
+        await expect(
+          categories.update(child, user.id, {
+            name: "Poupança",
+            parentId,
+            ...appearance
+          })
+        ).rejects.toMatchObject({ reason: "parent_not_found" });
+      }
+      await expect(
+        categories.update(root, user.id, {
+          name: "Poupança",
+          parentId: root,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "cycle" });
+      await expect(
+        categories.update(branch, user.id, {
+          name: "Reserva",
+          parentId: child,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "cycle" });
+      await expect(
+        categories.create(user, {
+          name: "POUPANCA",
+          parentId: branch,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "duplicate_name" });
+      await expect(
+        categories.update(child, user.id, {
+          name: "POUPANCA",
+          parentId: null,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "duplicate_name" });
+      await expect(
+        categories.findAll({
+          userId: user.id,
+          search: "Poupança",
+          take: 10,
+          skip: 0
+        })
+      ).resolves.toMatchObject({
+        data: [
+          { id: root, parentId: null },
+          { id: child, parentId: branch, name: "Poupança" }
+        ]
+      });
+    });
+
+    it("serializes simultaneous moves in opposite directions", async () => {
+      const { id: first } = await categories.create(user, {
+        name: "Casa",
+        ...appearance
+      });
+      const { id: second } = await categories.create(user, {
+        name: "Carro",
+        ...appearance
+      });
+      const otherUser = await dataSource
+        .getRepository(User)
+        .save(registrationFixture());
+      let moves: Promise<PromiseSettledResult<void>[]> | undefined;
+
+      await dataSource.transaction(async (manager) => {
+        await manager.query(
+          "SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE",
+          [user.id]
+        );
+
+        moves = Promise.allSettled([
+          categories.update(first, user.id, {
+            name: "Casa",
+            parentId: second,
+            ...appearance
+          }),
+          categories.update(second, user.id, {
+            name: "Carro",
+            parentId: first,
+            ...appearance
+          })
+        ]);
+        const deadline = Date.now() + 3000;
+        let waiting = 0;
+        while (waiting < 2 && Date.now() < deadline) {
+          const [activity] = await dataSource.query<{ waiting: number }[]>(
+            `SELECT COUNT(*)::int AS waiting FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+               AND query LIKE '%FOR NO KEY UPDATE%'`
+          );
+          waiting = activity.waiting;
+          if (waiting < 2) await delay(20);
+        }
+        expect(waiting).toBe(2);
+        await expect(
+          categories.create(otherUser, { name: "Outra conta", ...appearance })
+        ).resolves.toHaveProperty("id");
+      });
+
+      const results = await moves;
+      expect(results).toEqual(
+        expect.arrayContaining([
+          { status: "fulfilled", value: undefined },
+          {
+            status: "rejected",
+            reason: expect.objectContaining({ reason: "cycle" })
+          }
+        ])
+      );
+      const tree = await categories.findAll({
+        userId: user.id,
+        take: 10,
+        skip: 0
+      });
+      const roots = tree.data.filter(({ parentId }) => parentId === null);
+      expect(roots).toHaveLength(1);
+      expect(
+        tree.data.find(({ parentId }) => parentId === roots[0].id)
+      ).toBeDefined();
+    });
+
+    it("detects a stored cycle on reads and writes, and allows detaching to break it", async () => {
+      const { id: root } = await categories.create(user, {
+        name: "Saúde",
+        ...appearance
+      });
+      const { id: child } = await categories.create(user, {
+        name: "Exames",
+        parentId: root,
+        ...appearance
+      });
+      await dataSource
+        .getRepository(Category)
+        .update(root, { parentId: child });
+      const query = { userId: user.id, take: 10, skip: 0 };
+
+      await expect(categories.findAll(query)).rejects.toMatchObject({
+        reason: "cycle"
+      });
+      await expect(
+        categories.create(user, {
+          name: "Vacinas",
+          parentId: child,
+          ...appearance
+        })
+      ).rejects.toMatchObject({ reason: "cycle" });
+      await categories.update(root, user.id, {
+        name: "Saúde",
+        parentId: null,
+        ...appearance
+      });
+      await expect(categories.findAll(query)).resolves.toMatchObject({
+        data: [
+          { id: child, parentId: root },
+          { id: root, parentId: null }
+        ]
+      });
+    });
+  });
+
   it("applies every versioned migration from an empty database", async () => {
     const expected = readdirSync(migrationsDirectory)
       .filter((file) => /^\d+-.*\.ts$/.test(file))

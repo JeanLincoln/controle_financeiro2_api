@@ -4,18 +4,26 @@ import {
   CreateOrUpdateAllCategoryProps,
   CategoryRepository,
   CategoryFindAllToRepositoryParams,
-  CategoryFindOptionsToRepositoryParams,
-  CategoryOption,
   CategoryRanking,
+  CategoryTreeError,
+  CategoryTreePage,
   CreateCategoryReturn
 } from "@domain/repositories/category.repository";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository, In } from "typeorm";
+import {
+  EntityManager,
+  In,
+  IsNull,
+  QueryFailedError,
+  Repository
+} from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
-import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
-import { sortQuery } from "../common/queries/sort.query";
 import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import { TransactionType } from "@domain/entities/transaction.entity";
+import {
+  CHECK_CATEGORY_PARENT,
+  FIND_CATEGORY_TREE
+} from "./category-tree.queries";
 
 export class TypeOrmCategoryRepository implements CategoryRepository {
   constructor(
@@ -23,73 +31,20 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
     private readonly categoryRepository: Repository<Category>
   ) {}
 
-  async findAll(
-    userId: number,
-    { skip, take, sortBy, sortOrder, name }: CategoryFindAllToRepositoryParams
-  ): Promise<RepositoryToPaginationReturn<Category>> {
-    const categoryIdsQueryBuilder = this.categoryRepository
-      .createQueryBuilder("category")
-      .where("category.user_id = :userId", { userId });
+  async findAll({
+    userId,
+    search = "",
+    skip,
+    take
+  }: CategoryFindAllToRepositoryParams): Promise<CategoryTreePage> {
+    const [{ hasCycle, data, ancestors, total }] =
+      await this.categoryRepository.query<
+        (CategoryTreePage & { hasCycle: boolean })[]
+      >(FIND_CATEGORY_TREE, [userId, search, take, skip]);
 
-    if (name) {
-      categoryIdsQueryBuilder.andWhere(
-        "(unaccent(lower(category.name)) ILIKE unaccent(lower(:name)) OR unaccent(lower(category.description)) ILIKE unaccent(lower(:name)))",
-        { name: `%${name}%` }
-      );
-    }
+    if (hasCycle) throw new CategoryTreeError("cycle");
 
-    const [categoryIds, total] = await categoryIdsQueryBuilder
-      .skip(skip)
-      .take(take)
-      .select("category.id")
-      .getManyAndCount();
-
-    const categories = await this.categoryRepository.find({
-      where: { id: In(categoryIds.map((category) => category.id)) },
-      relations: ["subCategories"],
-      order: sortQuery(sortBy, sortOrder),
-      select: {
-        subCategories: {
-          id: true,
-          name: true,
-          icon: true,
-          color: true
-        }
-      }
-    });
-
-    return {
-      data: categories,
-      total
-    };
-  }
-
-  async options(
-    userId: number,
-    { skip, take, sortOrder, search }: CategoryFindOptionsToRepositoryParams
-  ): Promise<RepositoryToPaginationReturn<CategoryOption>> {
-    const queryBuilder = this.categoryRepository
-      .createQueryBuilder("category")
-      .select(["category.id", "category.name"])
-      .where("category.user_id = :userId", { userId });
-
-    if (search) {
-      queryBuilder.andWhere(
-        "unaccent(lower(category.name)) ILIKE unaccent(lower(:search))",
-        { search: `%${search}%` }
-      );
-    }
-
-    const [categories, total] = await queryBuilder
-      .skip(skip)
-      .take(take)
-      .orderBy("name", sortOrder)
-      .getManyAndCount();
-
-    return {
-      data: categories,
-      total
-    };
+    return { data, ancestors, total };
   }
 
   async findById(id: number): Promise<Category | null> {
@@ -115,43 +70,142 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
 
   async create(
     user: User,
-    { name, description, color, icon }: CreateOrUpdateAllCategoryProps
-  ): Promise<CreateCategoryReturn | void> {
-    const categoryInstance = this.categoryRepository.create({
+    {
       name,
       description,
       color,
       icon,
-      user: user,
-      createdAt: new Date(),
-      updatedAt: new Date()
+      parentId = null
+    }: CreateOrUpdateAllCategoryProps
+  ): Promise<CreateCategoryReturn> {
+    return this.withOwnerLock({
+      userId: user.id,
+      run: async (manager) => {
+        await this.checkParent({ manager, userId: user.id, parentId });
+        const categories = manager.getRepository(Category);
+        const category = categories.create({
+          name,
+          description,
+          color,
+          icon,
+          parentId,
+          userId: user.id
+        });
+        const { id } = await categories.save(category);
+        return { id };
+      }
     });
-    await this.categoryRepository.save(categoryInstance);
-
-    return { id: categoryInstance.id };
   }
 
   async update(
     id: number,
     userId: number,
-    { name, description, color, icon }: CreateOrUpdateAllCategoryProps
+    { name, description, color, icon, parentId }: CreateOrUpdateAllCategoryProps
   ): Promise<void> {
-    await this.categoryRepository.update(id, {
-      name,
-      description,
-      color,
-      icon,
-      user: { id: userId },
-      updatedAt: new Date()
+    await this.withOwnerLock({
+      userId,
+      run: async (manager) => {
+        await this.checkParent({ manager, userId, parentId, categoryId: id });
+        const result = await manager.update(
+          Category,
+          { id, userId, archivedAt: IsNull() },
+          { name, description, color, icon, parentId }
+        );
+        if (result.affected === 0) {
+          throw new CategoryTreeError("category_not_found");
+        }
+      }
     });
   }
 
-  async delete(id: number): Promise<void> {
-    await this.categoryRepository.delete(id);
+  async delete({ id, userId }: { id: number; userId: number }): Promise<void> {
+    await this.withOwnerLock({
+      userId,
+      run: async (manager) => {
+        const result = await manager.delete(Category, { id, userId });
+        if (result.affected === 0) {
+          throw new CategoryTreeError("category_not_found");
+        }
+      }
+    });
   }
 
   async deleteByUserId(userId: number): Promise<void> {
-    await this.categoryRepository.delete({ user: { id: userId } });
+    await this.withOwnerLock({
+      userId,
+      run: async (manager) => {
+        await manager.delete(Category, { userId });
+      }
+    });
+  }
+
+  private async withOwnerLock<T>({
+    userId,
+    run
+  }: {
+    userId: number;
+    run: (manager: EntityManager) => Promise<T>;
+  }): Promise<T> {
+    try {
+      return await this.categoryRepository.manager.transaction(
+        "READ COMMITTED",
+        async (manager) => {
+          // Use the same account row as account deletion. Keep FK lookups free to take KEY SHARE.
+          const owner = await manager.findOne(User, {
+            where: { id: userId },
+            select: { id: true },
+            lock: { mode: "for_no_key_update" }
+          });
+          if (!owner) throw new CategoryTreeError("owner_not_found");
+
+          return run(manager);
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof QueryFailedError)) throw error;
+
+      const { code, constraint, table } = error.driverError as {
+        code: string;
+        constraint?: string;
+        table?: string;
+      };
+      if (
+        code === "23505" &&
+        (constraint === "uq_categories_active_root_name" ||
+          constraint === "uq_categories_active_sibling_name")
+      ) {
+        throw new CategoryTreeError("duplicate_name");
+      }
+      if (
+        code === "23503" &&
+        (constraint === "fk_categories_parent_owner" ||
+          table === "transactions_categories")
+      ) {
+        throw new CategoryTreeError("category_in_use");
+      }
+      throw error;
+    }
+  }
+
+  private async checkParent({
+    manager,
+    userId,
+    parentId,
+    categoryId = null
+  }: {
+    manager: EntityManager;
+    userId: number;
+    parentId?: number | null;
+    categoryId?: number | null;
+  }): Promise<void> {
+    if (parentId == null) return;
+
+    const [{ parentFound, hasCycle }] = await manager.query<
+      { parentFound: boolean; hasCycle: boolean }[]
+    >(CHECK_CATEGORY_PARENT, [userId, parentId, categoryId]);
+
+    if (!parentFound) throw new CategoryTreeError("parent_not_found");
+    if (hasCycle) throw new CategoryTreeError("cycle");
   }
 
   async getCurrentMonthTopFiveCategories(

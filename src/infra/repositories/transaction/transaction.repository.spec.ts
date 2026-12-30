@@ -395,10 +395,18 @@ describe("TypeOrmTransactionRepository", () => {
         }
       })
     );
-    await repository.findAll({ ...owner, queryParams: pagination });
+    await repository.findAll({
+      ...owner,
+      queryParams: {
+        ...pagination,
+        sortBy: TransactionsSortableFieldsEnum.name,
+        sortOrder: SortOrderEnum.DESC
+      }
+    });
     expect(orm.findAndCount).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        where: { user: { id: 1 } }
+        where: { user: { id: 1 } },
+        order: { name: "DESC", id: "ASC" }
       })
     );
   });

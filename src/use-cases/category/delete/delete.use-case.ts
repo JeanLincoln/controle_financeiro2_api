@@ -25,6 +25,6 @@ export class DeleteCategoryUseCase {
       categoryId: id
     });
 
-    await this.categoryRepository.delete(id);
+    await this.categoryRepository.delete({ id, userId });
   }
 }

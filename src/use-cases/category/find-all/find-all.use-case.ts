@@ -1,8 +1,11 @@
-import { Category } from "@domain/entities/category.entity";
-import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import {
+  CommonPaginationParams,
+  PaginatedResult
+} from "@domain/entities/common/pagination.entity";
+import {
+  CategoriesSearchField,
   CategoryRepository,
-  CategoryFindAllToUseCase
+  CategoryTreeNode
 } from "@domain/repositories/category.repository";
 import { Injectable } from "@nestjs/common";
 import { PaginationUseCase } from "@use-cases/common/pagination/pagination.use-case";
@@ -14,24 +17,26 @@ export class FindAllCategoryUseCase {
     private readonly paginationUseCase: PaginationUseCase
   ) {}
 
-  async execute(
-    userId: number,
-    queryParams: CategoryFindAllToUseCase
-  ): Promise<PaginatedResult<Category> | void> {
-    const { page, limit, sortBy, sortOrder, name } = queryParams;
-
+  async execute({
+    userId,
+    search,
+    page,
+    limit
+  }: CommonPaginationParams &
+    CategoriesSearchField & { userId: number }): Promise<
+    PaginatedResult<CategoryTreeNode> & { ancestors: CategoryTreeNode[] }
+  > {
     const { paginationParams, repositoryParams, createPaginationResult } =
       await this.paginationUseCase.execute(page, limit);
-
-    const paginatedCategories = await this.categoryRepository.findAll(userId, {
+    const { data, total, ancestors } = await this.categoryRepository.findAll({
       ...repositoryParams,
-      name,
-      sortBy,
-      sortOrder
+      userId,
+      search
     });
 
-    const { data: categories, total } = paginatedCategories;
-
-    return createPaginationResult(categories, paginationParams, total);
+    return {
+      ...createPaginationResult(data, paginationParams, total),
+      ancestors
+    };
   }
 }

@@ -8,7 +8,10 @@ import { BcryptCryptographyAdapter } from "@infra/integrations/cryptography/cryp
 import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { PlatformPermission } from "@domain/entities/platform-permission";
 import { TransactionType } from "@domain/entities/transaction.entity";
-import { CategoryRepository } from "@domain/repositories/category.repository";
+import {
+  CategoryRepository,
+  CategoryTreeError
+} from "@domain/repositories/category.repository";
 import { OriginRepository } from "@domain/repositories/origin.repository";
 import { PaymentMethodRepository } from "@domain/repositories/payment-method.repository";
 import { SubCategoryRepository } from "@domain/repositories/sub-category.repository";
@@ -292,6 +295,9 @@ describe("API routes", () => {
     ).toBeDefined();
     expect(doc.body.paths["/auth/me"].get).toBeDefined();
     expect(doc.body.paths["/users"].get).toBeUndefined();
+    expect(doc.body.paths["/categories"].get).toBeDefined();
+    expect(doc.body.paths["/categories/tree"]).toBeUndefined();
+    expect(doc.body.paths["/categories/options"]).toBeUndefined();
   });
 
   it("returns the established errors for absent and invalid authentication", async () => {
@@ -726,8 +732,7 @@ describe("API routes", () => {
   const sort = "sortBy=name&sortOrder=ASC";
   const endpoints = [
     ["post", "/categories", 201, appearance],
-    ["get", `/categories?${sort}`, 200],
-    ["get", "/categories/options?sortOrder=ASC", 200],
+    ["get", "/categories", 200],
     ["get", `/categories/${category.id}`, 200],
     ["put", `/categories/${category.id}`, 200, appearance],
     ["delete", `/categories/${category.id}`, 204],
@@ -771,6 +776,150 @@ describe("API routes", () => {
       await call.expect(status);
     }
   );
+
+  it("returns a page of categories and separate ancestors for the authenticated user", async () => {
+    const { categories } = context.fixtures!;
+    const root = {
+      id: category.id,
+      name: "Alimentação",
+      parentId: null,
+      isArchived: false,
+      description: null,
+      color: null,
+      icon: null
+    };
+    const leaf = {
+      ...root,
+      id: root.id + 100,
+      parentId: root.id,
+      name: "Café"
+    };
+    const result = jest.spyOn(categories, "findAll").mockResolvedValueOnce({
+      data: [leaf],
+      ancestors: [root],
+      total: 2
+    });
+    const client = request(context.app!.getHttpServer());
+    await client.get("/categories").expect(401);
+    await client
+      .get("/categories?search=cafe&page=2&limit=1")
+      .set("Cookie", context.cookie!)
+      .expect(200, {
+        data: [leaf],
+        ancestors: [root],
+        pagination: {
+          page: 2,
+          limit: 1,
+          total: 2,
+          totalPages: 2,
+          firstPage: 1,
+          lastPage: 2,
+          hasNext: false,
+          hasPrevious: true,
+          from: 2,
+          to: 2
+        }
+      });
+    expect(result).toHaveBeenLastCalledWith({
+      userId: USER_MOCK.id,
+      search: "cafe",
+      skip: 1,
+      take: 1
+    });
+    await client
+      .get("/categories?page=2147483648")
+      .set("Cookie", context.cookie!)
+      .expect(400);
+  });
+
+  it("accepts an ID when setting a category parent and null when moving it to the root", async () => {
+    const { categories } = context.fixtures!;
+    const create = jest.spyOn(categories, "create");
+    const update = jest.spyOn(categories, "update");
+    const client = request(context.app!.getHttpServer());
+    await client
+      .post("/categories")
+      .set("Cookie", context.cookie!)
+      .send({ ...appearance, parentId: category.id })
+      .expect(201);
+    await client
+      .put(`/categories/${category.id}`)
+      .set("Cookie", context.cookie!)
+      .send({ ...appearance, parentId: null })
+      .expect(200);
+
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: USER_MOCK.id }),
+      expect.objectContaining({ parentId: category.id })
+    );
+    expect(update).toHaveBeenLastCalledWith(
+      USER_MOCK.id,
+      category.id,
+      expect.objectContaining({ parentId: null })
+    );
+  });
+
+  it.each([true, "2", 1.5, 0, 2_147_483_648])(
+    "rejects parentId %p before writing a category",
+    async (parentId) => {
+      const { categories } = context.fixtures!;
+      const create = jest.spyOn(categories, "create");
+      const update = jest.spyOn(categories, "update");
+      const client = request(context.app!.getHttpServer());
+      await client
+        .post("/categories")
+        .set("Cookie", context.cookie!)
+        .send({ ...appearance, parentId })
+        .expect(400);
+      await client
+        .put(`/categories/${category.id}`)
+        .set("Cookie", context.cookie!)
+        .send({ ...appearance, parentId })
+        .expect(400);
+
+      expect(create).not.toHaveBeenCalled();
+      expect(update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("returns domain failures without exposing category ownership or database details", async () => {
+    const { categories } = context.fixtures!;
+    jest
+      .spyOn(categories, "create")
+      .mockRejectedValueOnce(new CategoryTreeError("parent_not_found"));
+    jest
+      .spyOn(categories, "update")
+      .mockRejectedValueOnce(new CategoryTreeError("duplicate_name"));
+    jest
+      .spyOn(categories, "delete")
+      .mockRejectedValueOnce(new CategoryTreeError("category_in_use"));
+    jest
+      .spyOn(categories, "findAll")
+      .mockRejectedValueOnce(new CategoryTreeError("cycle"))
+      .mockRejectedValueOnce(new Error("private database details"));
+    const client = request(context.app!.getHttpServer());
+    const create = await client
+      .post("/categories")
+      .set("Cookie", context.cookie!)
+      .send({ ...appearance, parentId: otherCategory.id })
+      .expect(404);
+    expect(create.body.message).toBe("Parent category not found");
+    await client
+      .put(`/categories/${category.id}`)
+      .set("Cookie", context.cookie!)
+      .send(appearance)
+      .expect(409);
+    await client
+      .delete(`/categories/${category.id}`)
+      .set("Cookie", context.cookie!)
+      .expect(409);
+    await client.get("/categories").set("Cookie", context.cookie!).expect(409);
+    const unexpected = await client
+      .get("/categories")
+      .set("Cookie", context.cookie!)
+      .expect(500);
+    expect(unexpected.body.message).toMatch(/^internal server error$/i);
+  });
 
   const catalogWrites = [
     ["categories", "/categories", `/categories/${category.id}`],

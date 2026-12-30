@@ -10,7 +10,6 @@ import {
 } from "@test/mocks/origin.mock";
 import { PaginationUseCase } from "@use-cases/common/pagination/pagination.use-case";
 import { PAGINATION_EMPTY_RESULT_MOCK } from "@test/mocks/pagination.mock";
-import { CATEGORIES_PAGINATION_AND_SORT_TO_REPOSITORY_PARAMS_MOCK } from "@test/mocks/category.mock";
 
 describe("FindAllOriginUseCase", () => {
   let sut: FindAllOriginUseCase;
@@ -41,7 +40,7 @@ describe("FindAllOriginUseCase", () => {
       mockFunction: originRepository.findAll,
       calledWith: [
         USER_MOCK.id,
-        CATEGORIES_PAGINATION_AND_SORT_TO_REPOSITORY_PARAMS_MOCK
+        ORIGINS_PAGINATION_AND_SORT_TO_REPOSITORY_PARAMS_MOCK
       ]
     });
   });

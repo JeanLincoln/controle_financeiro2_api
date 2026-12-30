@@ -7,7 +7,6 @@ import {
 } from "@domain/entities/transaction.entity";
 import { User } from "@domain/entities/user.entity";
 import { SortOrderEnum } from "@domain/entities/common/sort.entity";
-import { CategoriesSortableFieldsEnum } from "@domain/repositories/category.repository";
 import { OriginsSortableFieldsEnum } from "@domain/repositories/origin.repository";
 import { SubCategoriesSortableFieldsEnum } from "@domain/repositories/sub-category.repository";
 import {
@@ -26,7 +25,7 @@ import {
   CREATE_OR_UPDATE_USER_PARAMS_MOCK,
   USER_MOCK
 } from "@test/mocks/user.mock";
-import { ObjectLiteral, Repository } from "typeorm";
+import { IsNull, ObjectLiteral, QueryFailedError, Repository } from "typeorm";
 import { TypeOrmCategoryRepository } from "./category/category.repository";
 import { TypeOrmOriginRepository } from "./origin/origin.repository";
 import { TypeOrmSubCategoryRepository } from "./sub-category/sub-category.repository";
@@ -69,43 +68,43 @@ function setup<Entity extends ObjectLiteral>({ entity }: { entity: Entity }) {
 describe("TypeOrmCategoryRepository", () => {
   const category = USER_1_CATEGORIES_MOCK[0];
 
-  it("scopes lists to the owner and adds a search condition only when supplied", async () => {
-    const { repository, builder, orm } = setup<Category>({ entity: category });
-    const sut = new TypeOrmCategoryRepository(repository);
-    const params = { ...sort, sortBy: CategoriesSortableFieldsEnum.name };
-
-    await expect(sut.findAll(userId, params)).resolves.toEqual({
-      data: [category],
-      total: 1
-    });
-    expect(builder.where).toHaveBeenCalledWith("category.user_id = :userId", {
-      userId
-    });
-    expect(builder.andWhere).not.toHaveBeenCalled();
-    await sut.findAll(userId, { ...params, name: "Café" });
-    expect(builder.andWhere).toHaveBeenCalledWith(
-      expect.stringContaining("unaccent"),
-      { name: "%Café%" }
+  function setupCategoryRepository() {
+    const { repository, orm } = setup<Category>({ entity: category });
+    const manager = {
+      findOne: jest.fn().mockResolvedValue({ id: userId }),
+      getRepository: jest.fn().mockReturnValue(orm),
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
+      query: jest
+        .fn()
+        .mockResolvedValue([{ parentFound: true, hasCycle: false }])
+    };
+    const transaction = jest.fn(
+      (
+        _isolation: string,
+        run: (connection: typeof manager) => Promise<unknown>
+      ) => run(manager)
     );
-    expect(orm.find).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: expect.objectContaining({ value: [category.id] }) },
-        order: { name: "ASC" }
-      })
-    );
-    await sut.options(userId, sort);
-    await expect(
-      sut.options(userId, { ...sort, search: "Café" })
-    ).resolves.toMatchObject({ total: 1 });
-    expect(builder.andWhere).toHaveBeenLastCalledWith(
-      expect.stringContaining("unaccent"),
-      { search: "%Café%" }
-    );
-  });
+    const query = jest.fn().mockResolvedValue([
+      {
+        data: [],
+        ancestors: [],
+        total: 0,
+        hasCycle: false
+      }
+    ]);
+    Object.assign(repository, { manager: { transaction }, query });
+    return {
+      sut: new TypeOrmCategoryRepository(repository),
+      orm,
+      manager,
+      transaction,
+      query
+    };
+  }
 
   it("loads and mutates categories by ID and supports owner-scoped deletion", async () => {
-    const { repository, orm } = setup<Category>({ entity: category });
-    const sut = new TypeOrmCategoryRepository(repository);
+    const { sut, orm, manager, transaction } = setupCategoryRepository();
     await expect(sut.findById(category.id)).resolves.toBe(category);
     await expect(sut.findByIds([category.id])).resolves.toEqual([category]);
 
@@ -116,24 +115,144 @@ describe("TypeOrmCategoryRepository", () => {
     });
     expect(orm.create).toHaveBeenCalledWith({
       ...data,
-      user: USER_MOCK,
-      createdAt: expect.any(Date),
-      updatedAt: expect.any(Date)
+      userId,
+      parentId: null
     });
     expect(orm.save).toHaveBeenCalledWith(category);
-    await sut.update(category.id, userId, input);
-    expect(orm.update).toHaveBeenCalledWith(category.id, {
-      ...data,
-      user: { id: userId },
-      updatedAt: expect.any(Date)
+    expect(transaction).toHaveBeenCalledWith(
+      "READ COMMITTED",
+      expect.any(Function)
+    );
+    expect(manager.findOne).toHaveBeenCalledWith(User, {
+      where: { id: userId },
+      select: { id: true },
+      lock: { mode: "for_no_key_update" }
     });
-    await sut.delete(category.id);
+    await sut.update(category.id, userId, input);
+    expect(manager.update).toHaveBeenCalledWith(
+      Category,
+      { id: category.id, userId, archivedAt: IsNull() },
+      { ...data, parentId: undefined }
+    );
+    await sut.delete({ id: category.id, userId });
     await sut.deleteByUserId(userId);
-    expect(orm.delete.mock.calls).toEqual([
-      [category.id],
-      [{ user: { id: userId } }]
+    expect(manager.delete.mock.calls).toEqual([
+      [Category, { id: category.id, userId }],
+      [Category, { userId }]
     ]);
   });
+
+  it("returns the requested tree page and reports a stored cycle", async () => {
+    const { sut, query } = setupCategoryRepository();
+    const params = { userId, skip: 5, take: 5 };
+    await expect(sut.findAll(params)).resolves.toEqual({
+      data: [],
+      ancestors: [],
+      total: 0
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining("WITH RECURSIVE"),
+      [userId, "", 5, 5]
+    );
+
+    query.mockResolvedValueOnce([{ hasCycle: true }]);
+    await expect(
+      sut.findAll({ ...params, search: "cafe" })
+    ).rejects.toMatchObject({ reason: "cycle" });
+  });
+
+  it("validates the parent on the locked connection before changing a category", async () => {
+    const { sut, manager, orm } = setupCategoryRepository();
+    const input = { ...CREATE_OR_UPDATE_CATEGORY_MOCK, parentId: 42 };
+    manager.query
+      .mockResolvedValueOnce([{ parentFound: false, hasCycle: false }])
+      .mockResolvedValueOnce([{ parentFound: true, hasCycle: true }]);
+
+    await expect(sut.create(USER_MOCK, input)).rejects.toMatchObject({
+      reason: "parent_not_found"
+    });
+    await expect(sut.update(category.id, userId, input)).rejects.toMatchObject({
+      reason: "cycle"
+    });
+    expect(manager.query).toHaveBeenNthCalledWith(1, expect.any(String), [
+      userId,
+      42,
+      null
+    ]);
+    expect(manager.query).toHaveBeenNthCalledWith(2, expect.any(String), [
+      userId,
+      42,
+      category.id
+    ]);
+    expect(orm.save).not.toHaveBeenCalled();
+    expect(manager.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing owner and detects categories that disappear before a write", async () => {
+    const { sut, manager } = setupCategoryRepository();
+    manager.findOne.mockResolvedValueOnce(null);
+    await expect(
+      sut.create(USER_MOCK, CREATE_OR_UPDATE_CATEGORY_MOCK)
+    ).rejects.toMatchObject({
+      reason: "owner_not_found"
+    });
+    manager.update.mockResolvedValueOnce({ affected: 0 });
+    await expect(
+      sut.update(category.id, userId, CREATE_OR_UPDATE_CATEGORY_MOCK)
+    ).rejects.toMatchObject({
+      reason: "category_not_found"
+    });
+    manager.delete.mockResolvedValueOnce({ affected: 0 });
+    await expect(sut.delete({ id: category.id, userId })).rejects.toMatchObject(
+      {
+        reason: "category_not_found"
+      }
+    );
+  });
+
+  it.each([
+    [
+      { code: "23505", constraint: "uq_categories_active_root_name" },
+      "duplicate_name"
+    ],
+    [
+      { code: "23505", constraint: "uq_categories_active_sibling_name" },
+      "duplicate_name"
+    ],
+    [
+      { code: "23503", constraint: "fk_categories_parent_owner" },
+      "category_in_use"
+    ],
+    [{ code: "23503", table: "transactions_categories" }, "category_in_use"]
+  ])("translates a known integrity error %p", async (driverFields, reason) => {
+    const { sut, manager } = setupCategoryRepository();
+    manager.update.mockRejectedValueOnce(
+      new QueryFailedError(
+        "UPDATE categories",
+        [],
+        Object.assign(new Error("integrity"), driverFields)
+      )
+    );
+    await expect(
+      sut.update(category.id, userId, CREATE_OR_UPDATE_CATEGORY_MOCK)
+    ).rejects.toMatchObject({ reason });
+  });
+
+  it.each(["23505", "23503"])(
+    "propagates unrelated database error %s",
+    async (code) => {
+      const { sut, manager } = setupCategoryRepository();
+      const error = new QueryFailedError(
+        "UPDATE categories",
+        [],
+        Object.assign(new Error("database error"), { code })
+      );
+      manager.update.mockRejectedValueOnce(error);
+      await expect(
+        sut.update(category.id, userId, CREATE_OR_UPDATE_CATEGORY_MOCK)
+      ).rejects.toBe(error);
+    }
+  );
 
   it("ranks up to five categories and applies a requested transaction type", async () => {
     const { repository, builder } = setup<Category>({ entity: category });

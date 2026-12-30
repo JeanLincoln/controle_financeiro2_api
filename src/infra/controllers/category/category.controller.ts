@@ -5,6 +5,8 @@ import {
   Delete,
   Get,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Param,
   Post,
   Put,
@@ -14,7 +16,15 @@ import {
 } from "@nestjs/common";
 import { CreateCategoryUseCase } from "@use-cases/category/create/create.use-case";
 import { CreateCategoryDto } from "./dto/create.dto";
-import { ApiBadRequestResponse, ApiCookieAuth } from "@nestjs/swagger";
+import {
+  ApiBadRequestResponse,
+  ApiConflictResponse,
+  ApiCookieAuth,
+  ApiExtraModels,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  getSchemaPath
+} from "@nestjs/swagger";
 import { AuthenticatedRequest } from "@use-cases/auth/route-auth/route-auth.use-case";
 import { AuthGuard } from "@infra/commons/guards/auth/auth.guard";
 import { FindAllCategoryUseCase } from "@use-cases/category/find-all/find-all.use-case";
@@ -23,15 +33,40 @@ import { UpdateCategoryUseCase } from "@use-cases/category/update/update.use-cas
 import { DeleteCategoryUseCase } from "@use-cases/category/delete/delete.use-case";
 import { DeleteCategoryParamDto } from "./dto/delete.dto";
 import { FindCategoryByIdParamDto } from "./dto/find-by-id.dto";
-import { Category } from "@domain/entities/category.entity";
-import { PaginatedResult } from "@domain/entities/common/pagination.entity";
-import { FindAllCategoriesQueryParamDto } from "./dto/find-all.dto";
-import { OptionsCategoryDto } from "./dto/options.dto";
-import { CategoryOption } from "@domain/repositories/category.repository";
-import { OptionsCategoryUseCase } from "@use-cases/category/options/options.use-case";
+import { CategoryTreeError } from "@domain/repositories/category.repository";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
+import {
+  CategoryTreeNodeDto,
+  FindAllCategoriesQueryParamDto
+} from "./dto/find-all.dto";
+
+const treeErrors: Record<CategoryTreeError["reason"], [number, string]> = {
+  owner_not_found: [HttpStatus.NOT_FOUND, "User not found"],
+  category_not_found: [HttpStatus.NOT_FOUND, "Category not found"],
+  parent_not_found: [HttpStatus.NOT_FOUND, "Parent category not found"],
+  cycle: [
+    HttpStatus.CONFLICT,
+    "Category hierarchy contains or would create a cycle"
+  ],
+  duplicate_name: [
+    HttpStatus.CONFLICT,
+    "An active category with this name already exists at this level"
+  ],
+  category_in_use: [
+    HttpStatus.CONFLICT,
+    "Category is referenced by other records"
+  ]
+};
+
+function throwCategoryHttpError(error: unknown): never {
+  if (!(error instanceof CategoryTreeError)) throw error;
+
+  const [status, message] = treeErrors[error.reason];
+  throw new HttpException({ message }, status);
+}
 
 @ApiCookieAuth()
+@ApiExtraModels(CategoryTreeNodeDto)
 @UseGuards(AuthGuard)
 @Controller("categories")
 export class CategoryController {
@@ -40,33 +75,57 @@ export class CategoryController {
     private readonly createCategoryUseCase: CreateCategoryUseCase,
     private readonly findAllCategoryUseCase: FindAllCategoryUseCase,
     private readonly updateCategoryUseCase: UpdateCategoryUseCase,
-    private readonly deleteCategoryUseCase: DeleteCategoryUseCase,
-    private readonly optionsCategoryUseCase: OptionsCategoryUseCase
+    private readonly deleteCategoryUseCase: DeleteCategoryUseCase
   ) {}
 
   @Post()
   @ApiBadRequestResponse({ description: "Invalid body fields or values." })
+  @ApiNotFoundResponse({ description: "The requested parent is unavailable." })
+  @ApiConflictResponse({
+    description: "Duplicate name at this level or a cyclic parent branch."
+  })
   async create(
     @Req() req: AuthenticatedRequest,
     @Body(strictBodyValidationPipe) body: CreateCategoryDto
   ) {
-    return this.createCategoryUseCase.execute(req.user, body);
+    return this.createCategoryUseCase
+      .execute(req.user, body)
+      .catch(throwCategoryHttpError);
   }
 
   @Get()
+  @ApiOkResponse({
+    description:
+      "Category matches ordered by normalized name and ID, plus ancestors outside the page.",
+    schema: {
+      type: "object",
+      properties: {
+        data: {
+          type: "array",
+          items: { $ref: getSchemaPath(CategoryTreeNodeDto) }
+        },
+        ancestors: {
+          type: "array",
+          items: { $ref: getSchemaPath(CategoryTreeNodeDto) }
+        },
+        pagination: {
+          type: "object",
+          description: "Pagination metadata for matches only."
+        }
+      }
+    }
+  })
+  @ApiConflictResponse({
+    description: "A branch on this page contains a cycle."
+  })
   async findAll(
     @Req() req: AuthenticatedRequest,
-    @Query() queryParams: FindAllCategoriesQueryParamDto
-  ): Promise<PaginatedResult<Category> | void> {
-    return this.findAllCategoryUseCase.execute(req.user.id, queryParams);
-  }
-
-  @Get("options")
-  async options(
-    @Req() req: AuthenticatedRequest,
-    @Query() queryParams: OptionsCategoryDto
-  ): Promise<PaginatedResult<CategoryOption>> {
-    return this.optionsCategoryUseCase.execute(req.user.id, queryParams);
+    @Query() query: FindAllCategoriesQueryParamDto
+  ) {
+    const { page, limit, search } = query;
+    return this.findAllCategoryUseCase
+      .execute({ userId: req.user.id, page, limit, search })
+      .catch(throwCategoryHttpError);
   }
 
   @Get(":categoryId")
@@ -82,24 +141,33 @@ export class CategoryController {
 
   @Put(":categoryId")
   @ApiBadRequestResponse({ description: "Invalid body fields or values." })
+  @ApiNotFoundResponse({
+    description: "The category or requested parent is unavailable."
+  })
+  @ApiConflictResponse({
+    description: "Duplicate name at this level or a cyclic parent branch."
+  })
   async update(
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateCategoryParamDto,
     @Body(strictBodyValidationPipe) body: UpdateCategoryDto
   ) {
-    return this.updateCategoryUseCase.execute(
-      req.user.id,
-      params.categoryId,
-      body
-    );
+    return this.updateCategoryUseCase
+      .execute(req.user.id, params.categoryId, body)
+      .catch(throwCategoryHttpError);
   }
 
   @HttpCode(204)
   @Delete(":categoryId")
+  @ApiConflictResponse({
+    description: "The category is referenced by other records."
+  })
   async delete(
     @Req() req: AuthenticatedRequest,
     @Param() params: DeleteCategoryParamDto
   ) {
-    return this.deleteCategoryUseCase.execute(req.user.id, params.categoryId);
+    return this.deleteCategoryUseCase
+      .execute(req.user.id, params.categoryId)
+      .catch(throwCategoryHttpError);
   }
 }

@@ -1,20 +1,6 @@
 import { Category } from "@domain/entities/category.entity";
 import { USER_MOCK, USER_MOCK_2 } from "./user.mock";
-import {
-  CategoriesSortableFieldsEnum,
-  CreateOrUpdateAllCategoryProps,
-  CategoryOption
-} from "@domain/repositories/category.repository";
-import {
-  PaginatedResult,
-  PaginationMeta
-} from "@domain/entities/common/pagination.entity";
-import { SortOrderEnum } from "@domain/entities/common/sort.entity";
-import {
-  PAGINATION_PARAMS_MOCK,
-  PAGINATION_TO_REPOSITORY_PARAMS_MOCK
-} from "./pagination.mock";
-
+import { CreateOrUpdateAllCategoryProps } from "@domain/repositories/category.repository";
 export const CREATE_OR_UPDATE_CATEGORY_MOCK: CreateOrUpdateAllCategoryProps = {
   name: "Category",
   description: "Category description",
@@ -39,14 +25,6 @@ export const CATEGORIES_MOCK: Category[] = Array.from(
   })
 );
 
-export const CATEGORIES_OPTIONS_MOCK: CategoryOption[] = Array.from(
-  { length: 5 },
-  (_, index) => ({
-    id: index + 1,
-    name: `Category ${index + 1}`
-  })
-);
-
 export const USER_1_CATEGORIES_MOCK: Category[] = CATEGORIES_MOCK.filter(
   (category) => category.user.id === USER_MOCK.id
 );
@@ -54,47 +32,3 @@ export const USER_1_CATEGORIES_MOCK: Category[] = CATEGORIES_MOCK.filter(
 export const USER_2_CATEGORIES_MOCK: Category[] = CATEGORIES_MOCK.filter(
   (category) => category.user.id === USER_MOCK_2.id
 );
-
-const CATEGORY_PAGINATION_META_MOCK: PaginationMeta = {
-  page: 1,
-  limit: 10,
-  total: 5,
-  totalPages: 1,
-  hasNext: false,
-  hasPrevious: false,
-  firstPage: 1,
-  lastPage: 1,
-  from: 1,
-  to: 5
-};
-
-export const CATEGORIES_SORT_MOCK = {
-  sortBy: CategoriesSortableFieldsEnum.updatedAt,
-  sortOrder: SortOrderEnum.DESC
-};
-
-export const CATEGORIES_PAGINATION_AND_SORT_PARAMS_MOCK = {
-  ...PAGINATION_PARAMS_MOCK,
-  ...CATEGORIES_SORT_MOCK
-};
-
-export const CATEGORIES_PAGINATION_AND_SORT_TO_REPOSITORY_PARAMS_MOCK = {
-  ...PAGINATION_TO_REPOSITORY_PARAMS_MOCK,
-  ...CATEGORIES_SORT_MOCK
-};
-
-export const PAGINATED_CATEGORIES_OPTIONS_MOCK: PaginatedResult<CategoryOption> =
-  {
-    data: CATEGORIES_OPTIONS_MOCK,
-    pagination: CATEGORY_PAGINATION_META_MOCK
-  };
-
-export const USER_1_PAGINATED_CATEGORIES_MOCK: PaginatedResult<Category> = {
-  data: USER_1_CATEGORIES_MOCK,
-  pagination: CATEGORY_PAGINATION_META_MOCK
-};
-
-export const USER_2_PAGINATED_CATEGORIES_MOCK: PaginatedResult<Category> = {
-  data: USER_2_CATEGORIES_MOCK,
-  pagination: CATEGORY_PAGINATION_META_MOCK
-};

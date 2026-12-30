@@ -51,7 +51,7 @@ describe("DeleteCategoryUseCase", () => {
     testUtils.timesCalledExpectations({
       times: 1,
       mockFunction: categoryRepository.delete,
-      calledWith: [USER_1_CATEGORIES_MOCK[0].id]
+      calledWith: [{ id: USER_1_CATEGORIES_MOCK[0].id, userId: USER_MOCK.id }]
     });
   });
 

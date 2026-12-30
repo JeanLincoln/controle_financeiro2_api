@@ -1,8 +1,8 @@
 import { Category } from "@domain/entities/category.entity";
-import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
 import {
   CategoryRepository,
-  type CategoryRanking
+  type CategoryRanking,
+  type CategoryTreePage
 } from "@domain/repositories/category.repository";
 
 export class CategoryRepositoryStub implements CategoryRepository {
@@ -10,12 +10,8 @@ export class CategoryRepositoryStub implements CategoryRepository {
     return Promise.resolve();
   }
 
-  async findAll(): Promise<RepositoryToPaginationReturn<Category>> {
-    return Promise.resolve({ data: [], total: 0 });
-  }
-
-  async options(): Promise<RepositoryToPaginationReturn<Category>> {
-    return Promise.resolve({ data: [], total: 0 });
+  async findAll(): Promise<CategoryTreePage> {
+    return Promise.resolve({ data: [], ancestors: [], total: 0 });
   }
 
   async findById(): Promise<Category | null> {

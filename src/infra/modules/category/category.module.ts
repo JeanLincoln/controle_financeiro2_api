@@ -9,7 +9,6 @@ import { UserModule } from "../user/user.module";
 import { DeleteCategoryUseCase } from "@use-cases/category/delete/delete.use-case";
 import { PaginationModule } from "../pagination/pagination.module";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
-import { OptionsCategoryUseCase } from "@use-cases/category/options/options.use-case";
 
 @Module({
   imports: [DatabaseModule, AuthModule, UserModule, PaginationModule],
@@ -19,8 +18,7 @@ import { OptionsCategoryUseCase } from "@use-cases/category/options/options.use-
     FindAllCategoryUseCase,
     UpdateCategoryUseCase,
     DeleteCategoryUseCase,
-    FindCategoryByIdUseCase,
-    OptionsCategoryUseCase
+    FindCategoryByIdUseCase
   ],
   exports: [FindCategoryByIdUseCase]
 })
