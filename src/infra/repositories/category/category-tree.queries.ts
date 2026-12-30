@@ -59,3 +59,32 @@ export const CHECK_CATEGORY_PARENT = `
          COALESCE(bool_or(has_cycle OR id = $3::int), false) AS "hasCycle"
   FROM ancestry
 `;
+
+export const FIND_CATEGORY_REMOVAL = `
+  WITH target AS (
+    SELECT id, user_id, parent_id
+    FROM categories
+    WHERE id = $1 AND user_id = $2 AND archived_at IS NULL
+  ), children AS (
+    SELECT child.id, child.name, child.normalized_name, child.archived_at
+    FROM categories child
+    JOIN target ON child.parent_id = target.id AND child.user_id = target.user_id
+  )
+  SELECT target.parent_id AS "parentId",
+         COALESCE((
+           SELECT jsonb_agg(jsonb_build_object('id', id, 'name', name) ORDER BY normalized_name, id)
+           FROM children
+         ), '[]') AS children,
+         EXISTS (SELECT FROM transactions_categories WHERE category_id = target.id) AS "hasTransactions",
+         EXISTS (SELECT FROM children WHERE archived_at IS NOT NULL) AS "hasArchivedChildren",
+         EXISTS (
+           SELECT FROM children
+           JOIN categories sibling
+             ON sibling.user_id = target.user_id
+            AND sibling.parent_id IS NOT DISTINCT FROM target.parent_id
+            AND sibling.normalized_name = children.normalized_name
+           WHERE children.archived_at IS NULL AND sibling.archived_at IS NULL
+             AND sibling.id <> target.id
+         ) AS "hasNameConflict"
+  FROM target
+`;

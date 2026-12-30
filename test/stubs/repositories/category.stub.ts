@@ -2,6 +2,7 @@ import { Category } from "@domain/entities/category.entity";
 import {
   CategoryRepository,
   type CategoryRanking,
+  type CategoryRemovalPreview,
   type CategoryTreePage
 } from "@domain/repositories/category.repository";
 
@@ -24,6 +25,14 @@ export class CategoryRepositoryStub implements CategoryRepository {
 
   async update(): Promise<void> {
     return Promise.resolve();
+  }
+
+  async previewRemoval({
+    id
+  }: {
+    id: number;
+  }): Promise<CategoryRemovalPreview> {
+    return { categoryId: id, parentId: null, children: [], action: "delete" };
   }
 
   async delete(): Promise<void> {

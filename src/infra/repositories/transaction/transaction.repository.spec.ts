@@ -14,6 +14,7 @@ import {
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
+import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
 import { Repository } from "typeorm";
@@ -470,6 +471,57 @@ describe("TypeOrmTransactionRepository", () => {
       repository.update({ ...input, transaction: first })
     ).rejects.toMatchObject({
       kind: "notFound"
+    });
+    expect(manager.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("locks the chosen category before saving and rejects categories removed in the meantime", async () => {
+    const { repository, manager, first } = setup();
+    const [category] = USER_1_CATEGORIES_MOCK;
+    const params = {
+      ...input,
+      transaction: first,
+      relations: { ...input.relations, categories: [category] }
+    };
+    manager.query.mockResolvedValueOnce([
+      { id: category.id, isArchived: false }
+    ]);
+    await repository.update(params);
+    expect(manager.query).toHaveBeenCalledWith(
+      expect.stringContaining("FOR KEY SHARE"),
+      [owner.userId, [category.id]]
+    );
+    expect(manager.save).toHaveBeenCalledTimes(1);
+
+    manager.query.mockResolvedValueOnce([]);
+    await expect(repository.update(params)).rejects.toMatchObject({
+      kind: "notFound"
+    });
+    expect(manager.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves previously linked archived categories and rejects new links to them", async () => {
+    const { repository, manager, first } = setup();
+    const [category] = USER_1_CATEGORIES_MOCK;
+    const params = {
+      ...input,
+      transaction: first,
+      relations: { ...input.relations, categories: [category] }
+    };
+    manager.query
+      .mockResolvedValueOnce([{ id: category.id, isArchived: true }])
+      .mockResolvedValueOnce([{ linked: true }])
+      .mockResolvedValueOnce([{ id: category.id, isArchived: true }])
+      .mockResolvedValueOnce([{ linked: false }]);
+
+    await repository.update(params);
+    expect(manager.query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("transactions_categories"),
+      [[first.id], [category.id]]
+    );
+    await expect(repository.update(params)).rejects.toMatchObject({
+      kind: "badRequest"
     });
     expect(manager.save).toHaveBeenCalledTimes(1);
   });

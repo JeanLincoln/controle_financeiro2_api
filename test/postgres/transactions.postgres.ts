@@ -153,6 +153,29 @@ async function waitForConcurrentClients({
   );
 }
 
+async function waitForCategoryWriteLock({
+  dataSource,
+  clause
+}: {
+  dataSource: DataSource;
+  clause: "FOR UPDATE" | "FOR KEY SHARE";
+}) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const [activity] = await dataSource.query<{ waiting: boolean }[]>(
+      `SELECT EXISTS (
+        SELECT FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE '%categories%' AND query LIKE $1
+      ) AS waiting`,
+      [`%${clause}%`]
+    );
+    if (activity.waiting) return;
+    await delay(20);
+  }
+  throw new Error("A gravação não aguardou o bloqueio da categoria.");
+}
+
 describe("application schema on PostgreSQL", () => {
   let dataSource: DataSource;
   let repository: TypeOrmTransactionRepository;
@@ -641,14 +664,14 @@ describe("application schema on PostgreSQL", () => {
         )
       ).toEqual([[child], [child]]);
       await expect(
-        categories.delete({ id: branch, userId: owner.id })
-      ).rejects.toMatchObject({
-        reason: "category_in_use"
+        categories.previewRemoval({ id: branch, userId: owner.id })
+      ).resolves.toMatchObject({
+        action: "delete"
       });
       await expect(
-        categories.delete({ id: child, userId: owner.id })
-      ).rejects.toMatchObject({
-        reason: "category_in_use"
+        categories.previewRemoval({ id: child, userId: owner.id })
+      ).resolves.toMatchObject({
+        action: "archive"
       });
     });
 
@@ -839,6 +862,244 @@ describe("application schema on PostgreSQL", () => {
           { id: child, parentId: root },
           { id: root, parentId: null }
         ]
+      });
+    });
+  });
+
+  describe("category removal", () => {
+    const appearance = { color: "#aabbcc", icon: "cart" };
+    let categories: TypeOrmCategoryRepository;
+    let owner: User;
+    let purchase: CreateInstallmentsParams;
+
+    beforeEach(async () => {
+      purchase = await createPurchaseFixture({ dataSource });
+      owner = await dataSource
+        .getRepository(User)
+        .findOneByOrFail({ id: purchase.userId });
+      categories = new TypeOrmCategoryRepository(
+        dataSource.getRepository(Category)
+      );
+    });
+
+    async function createCategory({
+      name,
+      parentId
+    }: {
+      name: string;
+      parentId?: number;
+    }) {
+      const { id } = await categories.create(owner, {
+        name,
+        parentId,
+        ...appearance
+      });
+      return dataSource.getRepository(Category).findOneByOrFail({ id });
+    }
+
+    function findCategories() {
+      return categories.findAll({ userId: owner.id, skip: 0, take: 20 });
+    }
+
+    it("previews and promotes only direct children to the root, including a child named like its parent", async () => {
+      const root = await createCategory({ name: "Casa" });
+      const child = await createCategory({ name: "Casa", parentId: root.id });
+      const grandchild = await createCategory({
+        name: "Horta",
+        parentId: child.id
+      });
+      const target = { id: root.id, userId: owner.id };
+
+      await expect(categories.previewRemoval(target)).resolves.toEqual({
+        categoryId: root.id,
+        parentId: null,
+        children: [{ id: child.id, name: "Casa" }],
+        action: "delete"
+      });
+      await expect(findCategories()).resolves.toMatchObject({ total: 3 });
+      await categories.delete(target);
+      await expect(findCategories()).resolves.toMatchObject({
+        data: [
+          { id: child.id, name: "Casa", parentId: null },
+          { id: grandchild.id, name: "Horta", parentId: child.id }
+        ],
+        total: 2
+      });
+    });
+
+    it("archives a linked category, promotes children to its parent and keeps installment links", async () => {
+      const root = await createCategory({ name: "Casa" });
+      const branch = await createCategory({
+        name: "Manutenção",
+        parentId: root.id
+      });
+      const child = await createCategory({
+        name: "Reparos",
+        parentId: branch.id
+      });
+      const original = {
+        ...purchase,
+        relations: { ...purchase.relations, categories: [branch] }
+      };
+      const { groupId } = await repository.createInstallments(original);
+      const target = { id: branch.id, userId: owner.id };
+
+      await expect(categories.previewRemoval(target)).resolves.toEqual({
+        categoryId: branch.id,
+        parentId: root.id,
+        children: [{ id: child.id, name: "Reparos" }],
+        action: "archive"
+      });
+      await categories.delete(target);
+      await expect(findCategories()).resolves.toMatchObject({
+        data: [
+          { id: root.id },
+          { id: branch.id, parentId: root.id, isArchived: true },
+          { id: child.id, parentId: root.id, isArchived: false }
+        ]
+      });
+      await expect(
+        repository.createInstallments(original)
+      ).resolves.toMatchObject({ groupId });
+      await expect(
+        repository.create({
+          ...original,
+          request: { ...original.request, key: randomUUID() }
+        })
+      ).rejects.toMatchObject({ kind: "badRequest" });
+
+      const transactions = dataSource.getRepository(Transaction);
+      const installment = await transactions.findOneByOrFail({
+        installmentGroupId: groupId
+      });
+      await repository.updateInstallments({
+        ...original,
+        transaction: installment,
+        options: { scope: InstallmentScope.ALL },
+        data: { ...original.data, name: "Revisão" }
+      });
+      const updated = await transactions.find({
+        where: { installmentGroupId: groupId },
+        relations: { categories: true }
+      });
+      expect(
+        updated.map(({ name, categories: linked }) => [
+          name,
+          linked.map(({ id }) => id)
+        ])
+      ).toEqual([
+        ["Revisão", [branch.id]],
+        ["Revisão", [branch.id]]
+      ]);
+
+      await expect(categories.delete(target)).rejects.toMatchObject({
+        reason: "category_not_found"
+      });
+    });
+
+    it("leaves every row intact when promotion would collide with a normalized active name", async () => {
+      const destination = await createCategory({ name: "Moradia" });
+      const branch = await createCategory({
+        name: "Manutenção",
+        parentId: destination.id
+      });
+      await createCategory({ name: "Elétrica", parentId: branch.id });
+      await createCategory({ name: "Pintura", parentId: branch.id });
+      await createCategory({ name: "ELETRICA", parentId: destination.id });
+      const before = await findCategories();
+      const target = { id: branch.id, userId: owner.id };
+      await expect(categories.previewRemoval(target)).resolves.toMatchObject({
+        action: "blocked",
+        reason: "duplicate_name"
+      });
+      await expect(categories.delete(target)).rejects.toMatchObject({
+        reason: "duplicate_name"
+      });
+      await expect(findCategories()).resolves.toEqual(before);
+    });
+
+    it("protects archived children and categories owned by another user", async () => {
+      const parent = await createCategory({ name: "Histórico" });
+      const child = await createCategory({
+        name: "Obras",
+        parentId: parent.id
+      });
+      await repository.create({
+        ...purchase,
+        relations: { ...purchase.relations, categories: [child] }
+      });
+      await categories.delete({ id: child.id, userId: owner.id });
+      await expect(
+        categories.delete({ id: parent.id, userId: owner.id })
+      ).rejects.toMatchObject({ reason: "archived_children" });
+
+      const otherOwner = await dataSource
+        .getRepository(User)
+        .save(registrationFixture());
+      const foreign = { id: parent.id, userId: otherOwner.id };
+      await expect(categories.previewRemoval(foreign)).rejects.toMatchObject({
+        reason: "category_not_found"
+      });
+      await expect(categories.delete(foreign)).rejects.toMatchObject({
+        reason: "category_not_found"
+      });
+    });
+
+    it("archives instead of deleting when a concurrent transaction assigns the category first", async () => {
+      const target = await createCategory({ name: "Concorrência" });
+      const { removed } = await dataSource.transaction(async (manager) => {
+        const writer = new TypeOrmTransactionRepository(
+          manager.getRepository(Transaction)
+        );
+        await writer.create({
+          ...purchase,
+          relations: { ...purchase.relations, categories: [target] }
+        });
+        const removed = Promise.allSettled([
+          categories.delete({ id: target.id, userId: owner.id })
+        ]);
+        await waitForCategoryWriteLock({ dataSource, clause: "FOR UPDATE" });
+        return { removed };
+      });
+      await expect(removed).resolves.toEqual([
+        { status: "fulfilled", value: undefined }
+      ]);
+      await expect(findCategories()).resolves.toMatchObject({
+        data: [{ id: target.id, isArchived: true }]
+      });
+      await expect(
+        dataSource.getRepository(Transaction).countBy({ userId: owner.id })
+      ).resolves.toBe(1);
+    });
+
+    it("rejects concurrent assignment if deletion commits first, without saving a transaction or receipt", async () => {
+      const target = await createCategory({ name: "Concorrência" });
+      const { written } = await dataSource.transaction(async (manager) => {
+        const categoriesInTransaction = new TypeOrmCategoryRepository(
+          manager.getRepository(Category)
+        );
+        await categoriesInTransaction.delete({
+          id: target.id,
+          userId: owner.id
+        });
+        const written = Promise.allSettled([
+          repository.create({
+            ...purchase,
+            relations: { ...purchase.relations, categories: [target] }
+          })
+        ]);
+        await waitForCategoryWriteLock({ dataSource, clause: "FOR KEY SHARE" });
+        return { written };
+      });
+      await expect(written).resolves.toMatchObject([
+        { status: "rejected", reason: { kind: "notFound" } }
+      ]);
+      await expect(
+        countPurchaseRows({ dataSource, userId: owner.id })
+      ).resolves.toEqual({
+        purchases: 0,
+        installments: 0,
+        receipts: 0
       });
     });
   });

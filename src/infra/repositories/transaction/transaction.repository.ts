@@ -20,6 +20,7 @@ import {
   TransactionFindAllToRepositoryParams,
   TransactionGraphDataPoint,
   TransactionGraphFilters,
+  TransactionRelations,
   TransactionRepository,
   UpdateInstallmentsParams,
   UpdateTransactionParams
@@ -50,6 +51,7 @@ type CreationOperation = "single" | "installments";
 interface CreateWithReceiptParams<Result> {
   userId: number;
   paymentMethodId: number;
+  categories: TransactionRelations["categories"];
   operation: CreationOperation;
   request: FinancialCommandRequest;
   confirmDuplicate?: boolean;
@@ -67,6 +69,13 @@ interface PaymentMethodAssignment {
   manager: EntityManager;
   userId: number;
   paymentMethodId: number;
+}
+
+interface CategoryAssignment {
+  manager: EntityManager;
+  userId: number;
+  categories: TransactionRelations["categories"];
+  transactionIds?: number[];
 }
 
 interface SelectInstallmentsForWriteParams extends InstallmentSelectionParams {
@@ -91,6 +100,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     await this.createWithReceipt({
       userId,
       paymentMethodId,
+      categories: relations.categories,
       operation: "single",
       request,
       confirmDuplicate,
@@ -125,6 +135,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     return this.createWithReceipt({
       userId,
       paymentMethodId,
+      categories: relations.categories,
       operation: "installments",
       request,
       confirmDuplicate,
@@ -164,6 +175,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   private createWithReceipt<Result extends InstallmentCreateResult | null>({
     userId,
     paymentMethodId,
+    categories,
     operation,
     request,
     confirmDuplicate,
@@ -181,6 +193,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           userId,
           paymentMethodId
         });
+        await this.checkCategoryAssignments({ manager, userId, categories });
         await this.checkRecentCreation({
           manager,
           userId,
@@ -189,6 +202,48 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         });
         return create({ manager });
       }
+    });
+  }
+
+  private async checkCategoryAssignments({
+    manager,
+    userId,
+    categories,
+    transactionIds = []
+  }: CategoryAssignment): Promise<void> {
+    if (categories.length === 0) return;
+
+    const categoryIds = categories.map(({ id }) => id);
+    const locked = await manager.query<{ id: number; isArchived: boolean }[]>(
+      `SELECT id, archived_at IS NOT NULL AS "isArchived"
+       FROM categories
+       WHERE user_id = $1 AND id = ANY($2::int[])
+       ORDER BY id FOR KEY SHARE`,
+      [userId, categoryIds]
+    );
+    if (locked.length !== categoryIds.length) {
+      throw new TransactionWriteError({
+        kind: "notFound",
+        message: "Uma ou mais categorias não foram encontradas."
+      });
+    }
+
+    const archivedIds = locked
+      .filter(({ isArchived }) => isArchived)
+      .map(({ id }) => id);
+    if (archivedIds.length === 0) return;
+    const [existing] = await manager.query<{ linked: boolean }[]>(
+      `SELECT cardinality($1::int[]) > 0
+           AND count(*) = cardinality($1::int[]) * cardinality($2::int[]) AS linked
+       FROM transactions_categories
+       WHERE transaction_id = ANY($1::int[]) AND category_id = ANY($2::int[])`,
+      [transactionIds, archivedIds]
+    );
+    if (existing.linked) return;
+
+    throw new TransactionWriteError({
+      kind: "badRequest",
+      message: "Escolha categorias ativas para novos vínculos."
     });
   }
 
@@ -381,6 +436,13 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           paymentMethodId
         });
       }
+
+      await this.checkCategoryAssignments({
+        manager,
+        userId,
+        categories: relations.categories,
+        transactionIds: [current.id]
+      });
 
       await manager.save(Transaction, {
         id: current.id,
@@ -654,6 +716,12 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           paymentMethodId
         });
       }
+      await this.checkCategoryAssignments({
+        manager,
+        userId,
+        categories: relations.categories,
+        transactionIds: rows.map(({ id }) => id)
+      });
       applyInstallmentUpdate({
         rows,
         options,

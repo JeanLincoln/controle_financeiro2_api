@@ -40,6 +40,17 @@ export type CategoryTreePage =
     ancestors: CategoryTreeNode[];
   };
 
+export type CategoryRemovalBlocker = "archived_children" | "duplicate_name";
+
+export type CategoryRemovalPreview = {
+  categoryId: number;
+  parentId: number | null;
+  children: Pick<Category, "id" | "name">[];
+} & (
+  | { action: "delete" | "archive" }
+  | { action: "blocked"; reason: CategoryRemovalBlocker }
+);
+
 export class CategoryTreeError extends Error {
   constructor(
     readonly reason:
@@ -47,8 +58,8 @@ export class CategoryTreeError extends Error {
       | "category_not_found"
       | "parent_not_found"
       | "cycle"
-      | "duplicate_name"
       | "category_in_use"
+      | CategoryRemovalBlocker
   ) {
     super(reason);
   }
@@ -80,6 +91,10 @@ export abstract class CategoryRepository {
     userId: number,
     category: CreateOrUpdateAllCategoryProps
   ): Promise<void>;
+  abstract previewRemoval(params: {
+    id: number;
+    userId: number;
+  }): Promise<CategoryRemovalPreview>;
   abstract delete(params: { id: number; userId: number }): Promise<void>;
   abstract deleteByUserId(userId: number): Promise<void>;
   abstract getCurrentMonthTopFiveCategories(

@@ -35,6 +35,8 @@ import { DeleteCategoryParamDto } from "./dto/delete.dto";
 import { FindCategoryByIdParamDto } from "./dto/find-by-id.dto";
 import { CategoryTreeError } from "@domain/repositories/category.repository";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
+import { PreviewCategoryRemovalUseCase } from "@use-cases/category/preview-removal/preview-removal.use-case";
+import { CategoryRemovalPreviewDto } from "./dto/preview-removal.dto";
 import {
   CategoryTreeNodeDto,
   FindAllCategoriesQueryParamDto
@@ -55,6 +57,10 @@ const treeErrors: Record<CategoryTreeError["reason"], [number, string]> = {
   category_in_use: [
     HttpStatus.CONFLICT,
     "Category is referenced by other records"
+  ],
+  archived_children: [
+    HttpStatus.CONFLICT,
+    "Moving archived children would change their historical hierarchy"
   ]
 };
 
@@ -75,7 +81,8 @@ export class CategoryController {
     private readonly createCategoryUseCase: CreateCategoryUseCase,
     private readonly findAllCategoryUseCase: FindAllCategoryUseCase,
     private readonly updateCategoryUseCase: UpdateCategoryUseCase,
-    private readonly deleteCategoryUseCase: DeleteCategoryUseCase
+    private readonly deleteCategoryUseCase: DeleteCategoryUseCase,
+    private readonly previewCategoryRemovalUseCase: PreviewCategoryRemovalUseCase
   ) {}
 
   @Post()
@@ -139,6 +146,21 @@ export class CategoryController {
     });
   }
 
+  @Get(":categoryId/removal-preview")
+  @ApiOkResponse({ type: CategoryRemovalPreviewDto })
+  @ApiNotFoundResponse({ description: "The category is unavailable." })
+  @ApiConflictResponse({
+    description: "The category branch cannot be safely traversed."
+  })
+  async previewRemoval(
+    @Req() req: AuthenticatedRequest,
+    @Param() params: DeleteCategoryParamDto
+  ) {
+    return this.previewCategoryRemovalUseCase
+      .execute({ categoryId: params.categoryId, userId: req.user.id })
+      .catch(throwCategoryHttpError);
+  }
+
   @Put(":categoryId")
   @ApiBadRequestResponse({ description: "Invalid body fields or values." })
   @ApiNotFoundResponse({
@@ -160,7 +182,7 @@ export class CategoryController {
   @HttpCode(204)
   @Delete(":categoryId")
   @ApiConflictResponse({
-    description: "The category is referenced by other records."
+    description: "A dependency or name collision prevents safe removal."
   })
   async delete(
     @Req() req: AuthenticatedRequest,

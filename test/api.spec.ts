@@ -298,6 +298,9 @@ describe("API routes", () => {
     expect(doc.body.paths["/categories"].get).toBeDefined();
     expect(doc.body.paths["/categories/tree"]).toBeUndefined();
     expect(doc.body.paths["/categories/options"]).toBeUndefined();
+    expect(
+      doc.body.paths["/categories/{categoryId}/removal-preview"].get
+    ).toBeDefined();
   });
 
   it("returns the established errors for absent and invalid authentication", async () => {
@@ -734,6 +737,7 @@ describe("API routes", () => {
     ["post", "/categories", 201, appearance],
     ["get", "/categories", 200],
     ["get", `/categories/${category.id}`, 200],
+    ["get", `/categories/${category.id}/removal-preview`, 200],
     ["put", `/categories/${category.id}`, 200, appearance],
     ["delete", `/categories/${category.id}`, 204],
     ["post", "/origin", 201, appearance],
@@ -830,6 +834,35 @@ describe("API routes", () => {
       .get("/categories?page=2147483648")
       .set("Cookie", context.cookie!)
       .expect(400);
+  });
+
+  it("exposes an owner-scoped category removal preview without performing deletion", async () => {
+    const { categories } = context.fixtures!;
+    const preview = {
+      categoryId: category.id,
+      parentId: null,
+      children: [{ id: category.id + 100, name: "Manutenção" }],
+      action: "archive" as const
+    };
+    const lookup = jest
+      .spyOn(categories, "previewRemoval")
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(new CategoryTreeError("category_not_found"));
+    const remove = jest.spyOn(categories, "delete");
+    const client = request(context.app!.getHttpServer());
+    const path = `/categories/${category.id}/removal-preview`;
+    await client.get(path).expect(401);
+    await client.get(path).set("Cookie", context.cookie!).expect(200, preview);
+    await client.get(path).set("Cookie", context.otherCookie!).expect(404);
+    expect(lookup).toHaveBeenNthCalledWith(1, {
+      id: category.id,
+      userId: USER_MOCK.id
+    });
+    expect(lookup).toHaveBeenNthCalledWith(2, {
+      id: category.id,
+      userId: USER_MOCK_2.id
+    });
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("accepts an ID when setting a category parent and null when moving it to the root", async () => {

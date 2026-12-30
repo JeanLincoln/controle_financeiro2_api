@@ -5,6 +5,7 @@ import {
   CategoryRepository,
   CategoryFindAllToRepositoryParams,
   CategoryRanking,
+  CategoryRemovalPreview,
   CategoryTreeError,
   CategoryTreePage,
   CreateCategoryReturn
@@ -22,8 +23,22 @@ import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import { TransactionType } from "@domain/entities/transaction.entity";
 import {
   CHECK_CATEGORY_PARENT,
+  FIND_CATEGORY_REMOVAL,
   FIND_CATEGORY_TREE
 } from "./category-tree.queries";
+
+interface CategoryRemovalKey {
+  id: number;
+  userId: number;
+}
+
+interface CategoryRemovalState {
+  parentId: number | null;
+  children: CategoryRemovalPreview["children"];
+  hasTransactions: boolean;
+  hasArchivedChildren: boolean;
+  hasNameConflict: boolean;
+}
 
 export class TypeOrmCategoryRepository implements CategoryRepository {
   constructor(
@@ -118,16 +133,78 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
     });
   }
 
-  async delete({ id, userId }: { id: number; userId: number }): Promise<void> {
+  async previewRemoval(
+    params: CategoryRemovalKey
+  ): Promise<CategoryRemovalPreview> {
+    return this.categoryRepository.manager.transaction(
+      "REPEATABLE READ",
+      (manager) => this.inspectRemoval({ ...params, manager })
+    );
+  }
+
+  async delete({ id, userId }: CategoryRemovalKey): Promise<void> {
     await this.withOwnerLock({
       userId,
-      run: async (manager) => {
-        const result = await manager.delete(Category, { id, userId });
-        if (result.affected === 0) {
-          throw new CategoryTreeError("category_not_found");
-        }
-      }
+      run: (manager) => this.removeCategory({ manager, id, userId })
     });
+  }
+
+  private async removeCategory({
+    manager,
+    id,
+    userId
+  }: CategoryRemovalKey & { manager: EntityManager }): Promise<void> {
+    // Serialize with new transaction links, which lock the category with KEY SHARE.
+    const category = await manager.findOne(Category, {
+      where: { id, userId, archivedAt: IsNull() },
+      select: { id: true },
+      lock: { mode: "pessimistic_write" }
+    });
+    if (!category) throw new CategoryTreeError("category_not_found");
+
+    const preview = await this.inspectRemoval({ manager, id, userId });
+    if (preview.action === "blocked")
+      throw new CategoryTreeError(preview.reason);
+
+    // Release the active name before promoting a child that may share it.
+    await manager.update(Category, { id, userId }, { archivedAt: new Date() });
+    if (preview.children.length > 0) {
+      await manager.update(
+        Category,
+        { userId, parentId: id },
+        { parentId: preview.parentId }
+      );
+    }
+    if (preview.action === "delete")
+      await manager.delete(Category, { id, userId });
+  }
+
+  private async inspectRemoval({
+    manager,
+    id,
+    userId
+  }: CategoryRemovalKey & {
+    manager: EntityManager;
+  }): Promise<CategoryRemovalPreview> {
+    const [state] = await manager.query<CategoryRemovalState[]>(
+      FIND_CATEGORY_REMOVAL,
+      [id, userId]
+    );
+    if (!state) throw new CategoryTreeError("category_not_found");
+
+    const { children, parentId } = state;
+    const preview = { categoryId: id, parentId, children };
+    if (state.hasArchivedChildren) {
+      return { ...preview, action: "blocked", reason: "archived_children" };
+    }
+    if (state.hasNameConflict) {
+      return { ...preview, action: "blocked", reason: "duplicate_name" };
+    }
+    if (children.length > 0) {
+      await this.checkParent({ manager, userId, parentId, categoryId: id });
+    }
+
+    return { ...preview, action: state.hasTransactions ? "archive" : "delete" };
   }
 
   async deleteByUserId(userId: number): Promise<void> {

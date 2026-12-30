@@ -67,6 +67,13 @@ function setup<Entity extends ObjectLiteral>({ entity }: { entity: Entity }) {
 
 describe("TypeOrmCategoryRepository", () => {
   const category = USER_1_CATEGORIES_MOCK[0];
+  const removal = {
+    parentId: null,
+    children: [],
+    hasTransactions: false,
+    hasNameConflict: false,
+    hasArchivedChildren: false
+  };
 
   function setupCategoryRepository() {
     const { repository, orm } = setup<Category>({ entity: category });
@@ -134,6 +141,7 @@ describe("TypeOrmCategoryRepository", () => {
       { id: category.id, userId, archivedAt: IsNull() },
       { ...data, parentId: undefined }
     );
+    manager.query.mockResolvedValueOnce([removal]);
     await sut.delete({ id: category.id, userId });
     await sut.deleteByUserId(userId);
     expect(manager.delete.mock.calls).toEqual([
@@ -202,12 +210,79 @@ describe("TypeOrmCategoryRepository", () => {
     ).rejects.toMatchObject({
       reason: "category_not_found"
     });
-    manager.delete.mockResolvedValueOnce({ affected: 0 });
+    manager.findOne
+      .mockResolvedValueOnce({ id: userId })
+      .mockResolvedValueOnce(null);
     await expect(sut.delete({ id: category.id, userId })).rejects.toMatchObject(
       {
         reason: "category_not_found"
       }
     );
+  });
+
+  it("previews the removal without writes and exposes missing or blocked categories", async () => {
+    const { sut, manager, transaction } = setupCategoryRepository();
+    const params = { id: category.id, userId };
+    manager.query.mockResolvedValueOnce([removal]).mockResolvedValueOnce([]);
+
+    await expect(sut.previewRemoval(params)).resolves.toEqual({
+      categoryId: params.id,
+      parentId: null,
+      children: [],
+      action: "delete"
+    });
+    expect(transaction).toHaveBeenCalledWith(
+      "REPEATABLE READ",
+      expect.any(Function)
+    );
+    await expect(sut.previewRemoval(params)).rejects.toMatchObject({
+      reason: "category_not_found"
+    });
+    expect(manager.update).not.toHaveBeenCalled();
+    expect(manager.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ hasArchivedChildren: true }, "archived_children"],
+    [{ hasNameConflict: true }, "duplicate_name"]
+  ])(
+    "leaves the tree unchanged when removal is blocked by %p",
+    async (block, reason) => {
+      const { sut, manager } = setupCategoryRepository();
+      const params = { id: category.id, userId };
+      manager.query.mockResolvedValue([{ ...removal, ...block }]);
+      await expect(sut.previewRemoval(params)).resolves.toMatchObject({
+        action: "blocked",
+        reason
+      });
+      await expect(sut.delete(params)).rejects.toMatchObject({ reason });
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(manager.delete).not.toHaveBeenCalled();
+    }
+  );
+
+  it("archives a linked category before promoting its immediate children", async () => {
+    const { sut, manager } = setupCategoryRepository();
+    const params = { id: category.id, userId };
+    manager.query.mockResolvedValueOnce([
+      {
+        ...removal,
+        parentId: 42,
+        children: [{ id: 43, name: "Elétrica" }],
+        hasTransactions: true
+      }
+    ]);
+    await sut.delete(params);
+    expect(manager.findOne).toHaveBeenLastCalledWith(Category, {
+      where: { ...params, archivedAt: IsNull() },
+      select: { id: true },
+      lock: { mode: "pessimistic_write" }
+    });
+    expect(manager.update.mock.calls).toEqual([
+      [Category, params, { archivedAt: expect.any(Date) }],
+      [Category, { userId, parentId: params.id }, { parentId: 42 }]
+    ]);
+    expect(manager.delete).not.toHaveBeenCalled();
   });
 
   it.each([
