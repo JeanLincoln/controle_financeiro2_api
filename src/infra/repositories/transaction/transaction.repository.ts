@@ -46,13 +46,17 @@ import {
   ILike,
   In,
   IsNull,
+  Raw,
   Repository
 } from "typeorm";
 import { executeWithFinancialReceipt } from "../common/financial-command-receipt";
 import { sortQuery } from "../common/queries/sort.query";
 import { PAYMENT_METHOD_ITEM_SELECT } from "../common/selects/payment-method/payment-method.selects";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
-import { FIND_TRANSACTION_CATEGORY_PATHS } from "./transaction-category.queries";
+import {
+  FIND_TRANSACTION_CATEGORY_PATHS,
+  FIND_TRANSACTION_IDS_IN_CATEGORY_SUBTREES
+} from "./transaction-category.queries";
 
 type CreationOperation = "single" | "installments";
 
@@ -450,9 +454,16 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       }),
       ...(originId && { origin: { id: originId } }),
       ...(categoryIds && {
-        categories: {
-          id: In(Array.isArray(categoryIds) ? categoryIds : [categoryIds])
-        }
+        id: Raw(
+          (alias) =>
+            `${alias} IN (${FIND_TRANSACTION_IDS_IN_CATEGORY_SUBTREES})`,
+          {
+            categoryOwnerId: userId,
+            categoryIds: Array.isArray(categoryIds)
+              ? categoryIds
+              : [categoryIds]
+          }
+        )
       })
     };
 

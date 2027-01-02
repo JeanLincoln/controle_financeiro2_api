@@ -22,9 +22,11 @@ import {
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { TypeOrmCategoryRepository } from "@infra/repositories/category/category.repository";
+import { FIND_CATEGORY_RANKING } from "@infra/repositories/category/category-tree.queries";
 import { TypeOrmPaymentMethodRepository } from "@infra/repositories/payment-method/payment-method.repository";
 import { provisionDefaultPaymentMethods } from "@infra/repositories/payment-method/provision-default-payment-methods";
 import { TypeOrmTransactionRepository } from "@infra/repositories/transaction/transaction.repository";
+import { FIND_TRANSACTION_IDS_IN_CATEGORY_SUBTREES } from "@infra/repositories/transaction/transaction-category.queries";
 import { TypeOrmUserRepository } from "@infra/repositories/user/user.repository";
 import { JwtIntegration } from "@infra/integrations/jwt/jwt.integration";
 import {
@@ -33,6 +35,7 @@ import {
 } from "@use-cases/auth/route-auth/route-auth.use-case";
 import { SessionUseCase } from "@use-cases/auth/session/session.use-case";
 import { installmentSchedule } from "@utils/transaction/installment-schedule";
+import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import {
   migrationsDirectory,
   openDisposableDataSource
@@ -1242,6 +1245,176 @@ describe("application schema on PostgreSQL", () => {
           { id: second, parentId: null }
         ]
       });
+    });
+
+    it("filters overlapping subtrees without duplicating pages or losing direct assignments", async () => {
+      const root = await category({ name: "Moradia" });
+      const branch = await category({ name: "Manutenção", parentId: root });
+      const first = await category({ name: "Elétrica", parentId: branch });
+      const second = await category({ name: "Pintura", parentId: branch });
+      const unrelated = await category({ name: "Transporte" });
+      await repository.create({
+        ...purchase,
+        relations: {
+          ...purchase.relations,
+          categoryIds: [first, second, unrelated]
+        }
+      });
+      const { id } = await savedTransaction();
+      await repository.create({
+        ...purchase,
+        data: { ...purchase.data, name: "Outra despesa" },
+        relations: { ...purchase.relations, categoryIds: [root] },
+        request: { key: randomUUID(), normalizedPayload: "Outra despesa" }
+      });
+      const other = await createPurchaseFixture({ dataSource });
+      const otherOwner = await dataSource
+        .getRepository(User)
+        .findOneByOrFail({ id: other.userId });
+      const { id: foreignCategory } = await catalog.create(otherOwner, {
+        name: "Categoria alheia",
+        ...appearance
+      });
+      await dataSource.query(
+        `INSERT INTO transactions_categories (transaction_id, category_id) VALUES ($1, $2)`,
+        [id, foreignCategory]
+      );
+      const queryParams = {
+        skip: 0,
+        take: 1,
+        sortBy: TransactionsSortableFieldsEnum.name,
+        sortOrder: SortOrderEnum.ASC,
+        categoryIds: [root, branch, first, first]
+      };
+
+      await expect(
+        repository.findAll({ userId: owner.id, queryParams })
+      ).resolves.toMatchObject({
+        total: 2,
+        data: [
+          {
+            id,
+            categoryIds: [first, second, unrelated],
+            categoryAncestors: [{ id: root }, { id: branch }]
+          }
+        ]
+      });
+      await expect(
+        repository.findAll({
+          userId: owner.id,
+          queryParams: { ...queryParams, skip: 1 }
+        })
+      ).resolves.toMatchObject({
+        total: 2,
+        data: [{ name: "Outra despesa", categoryIds: [root] }]
+      });
+      await expect(
+        repository.findAll({
+          userId: owner.id,
+          queryParams: { ...queryParams, categoryIds: [foreignCategory] }
+        })
+      ).resolves.toEqual({
+        total: 0,
+        data: []
+      });
+
+      const [subtree, parameters] = dataSource.driver.escapeQueryWithParameters(
+        FIND_TRANSACTION_IDS_IN_CATEGORY_SUBTREES,
+        { categoryOwnerId: owner.id, categoryIds: queryParams.categoryIds },
+        {}
+      );
+      const [explain] = await dataSource.query(
+        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)
+         SELECT id FROM transactions
+         WHERE user_id = $${parameters.length + 1} AND id IN (${subtree})`,
+        [...parameters, owner.id]
+      );
+      expect(explain["QUERY PLAN"][0].Plan["Actual Rows"]).toBe(2);
+    });
+
+    it("ranks each transaction once per ancestor and keeps the overall balance independent", async () => {
+      const { currentMonthStart, currentMonthEnd, lastMonthStart } =
+        getLastAndCurrentDates();
+      const root = await category({ name: "Moradia" });
+      const branch = await category({ name: "Manutenção", parentId: root });
+      const first = await category({ name: "Elétrica", parentId: branch });
+      const second = await category({ name: "Pintura", parentId: branch });
+      const type = TransactionType.EXPENSE;
+
+      for (const fixture of [
+        { name: "Compra A", categoryIds: [first, second], amount: 12.35 },
+        { name: "Compra B", categoryIds: [first], amount: 12.35 },
+        {
+          name: "Receita",
+          categoryIds: [second],
+          amount: 31.12,
+          type: TransactionType.INCOME
+        },
+        {
+          name: "Mês anterior",
+          categoryIds: [second],
+          amount: 90,
+          transactionDate: lastMonthStart
+        }
+      ]) {
+        const { name, categoryIds, ...data } = fixture;
+        await repository.create({
+          ...purchase,
+          data: {
+            ...purchase.data,
+            name,
+            transactionDate: currentMonthStart,
+            ...data
+          },
+          relations: { ...purchase.relations, categoryIds },
+          request: { key: randomUUID(), normalizedPayload: name }
+        });
+      }
+      const other = await createPurchaseFixture({ dataSource });
+      await repository.create({
+        ...other,
+        data: { ...other.data, transactionDate: currentMonthStart }
+      });
+      const foreign = await dataSource
+        .getRepository(Transaction)
+        .findOneByOrFail({ userId: other.userId });
+      await dataSource.query(
+        `INSERT INTO transactions_categories (transaction_id, category_id) VALUES ($1, $2)`,
+        [foreign.id, first]
+      );
+
+      await expect(
+        catalog.getCurrentMonthTopFiveCategories(owner.id, type)
+      ).resolves.toMatchObject([
+        { id: root, amount: "24.70", ranking: "1", type },
+        { id: branch, amount: "24.70", ranking: "2", type },
+        { id: first, amount: "24.70", ranking: "3", type },
+        { id: second, amount: "12.35", ranking: "4", type }
+      ]);
+      const allTypes = await catalog.getCurrentMonthTopFiveCategories(owner.id);
+      expect(allTypes).toHaveLength(5);
+      expect(allTypes[0]).toMatchObject({
+        id: root,
+        amount: "31.12",
+        type: TransactionType.INCOME
+      });
+      await expect(
+        catalog.getCurrentMonthTopFiveCategories(other.userId)
+      ).resolves.toEqual([]);
+      await expect(
+        repository.getCurrentBalance({ userId: owner.id })
+      ).resolves.toMatchObject({
+        currentMonth: {
+          expensesInCents: 2470,
+          incomesInCents: 3112,
+          transactionCount: 3
+        }
+      });
+      const [explain] = await dataSource.query(
+        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${FIND_CATEGORY_RANKING}`,
+        [owner.id, currentMonthStart, currentMonthEnd, type]
+      );
+      expect(explain["QUERY PLAN"][0].Plan["Actual Rows"]).toBe(4);
     });
 
     it("updates the purchase in one command and redistributes the total and dates across all installments", async () => {

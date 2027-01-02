@@ -23,6 +23,7 @@ import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import { TransactionType } from "@domain/entities/transaction.entity";
 import {
   CHECK_CATEGORY_PARENT,
+  FIND_CATEGORY_RANKING,
   FIND_CATEGORY_REMOVAL,
   FIND_CATEGORY_TREE
 } from "./category-tree.queries";
@@ -290,44 +291,9 @@ export class TypeOrmCategoryRepository implements CategoryRepository {
     type?: TransactionType
   ): Promise<CategoryRanking> {
     const { currentMonthStart, currentMonthEnd } = getLastAndCurrentDates();
-    const TOP_FIVE_CATEGORIES = 5;
-
-    const query = await this.categoryRepository
-      .createQueryBuilder("category")
-      .innerJoin("category.user", "user")
-      .innerJoin("category.transactions", "transaction")
-      .where("user.id = :userId", { userId })
-      .andWhere("transaction.transactionDate >= :start", {
-        start: currentMonthStart
-      })
-      .andWhere("transaction.transactionDate <= :end", {
-        end: currentMonthEnd
-      });
-
-    if (type) {
-      query.andWhere("transaction.type = :type", { type });
-    }
-
-    return query
-      .groupBy("category.id")
-      .addGroupBy("category.name")
-      .addGroupBy("category.icon")
-      .addGroupBy("category.color")
-      .addGroupBy("transaction.type")
-      .orderBy("SUM(transaction.amount)", "DESC")
-      .limit(TOP_FIVE_CATEGORIES)
-      .select([
-        "category.id as id",
-        "category.name as name",
-        "category.icon as icon",
-        "category.color as color",
-        "transaction.type as type",
-        "SUM(transaction.amount) as amount"
-      ])
-      .addSelect(
-        `ROW_NUMBER() OVER (ORDER BY SUM(transaction.amount) DESC)`,
-        "ranking"
-      )
-      .getRawMany();
+    return this.categoryRepository.query<CategoryRanking>(
+      FIND_CATEGORY_RANKING,
+      [userId, currentMonthStart, currentMonthEnd, type ?? null]
+    );
   }
 }

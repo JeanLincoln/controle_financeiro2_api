@@ -68,10 +68,11 @@ export class CategoryTreeError extends Error {
 export type CategoryFindAllToRepositoryParams = RepositoryPaginationParams &
   CategoriesSearchField & { userId: number };
 
-interface RankedCategory extends Omit<BaseCategory, "createdAt" | "updatedAt"> {
-  ranking: number;
+interface RankedCategory
+  extends Pick<Category, "id" | "name" | "icon" | "color"> {
+  ranking: string;
   type: TransactionType;
-  amount: number;
+  amount: string;
 }
 
 export type CategoryRanking = RankedCategory[];

@@ -105,7 +105,7 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
 
   @NumberArrayValidations({
     description:
-      "Filter transactions that belong to any of these categories. Provide an array of category IDs to filter by multiple categories.",
+      "Filtra lançamentos vinculados a qualquer categoria informada ou a seus descendentes.",
     example: [1, 2, 3],
     required: false
   })

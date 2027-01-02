@@ -17,7 +17,7 @@ import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
 import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
-import { IsNull, Repository } from "typeorm";
+import { FindOperator, IsNull, Repository } from "typeorm";
 import { TypeOrmTransactionRepository } from "./transaction.repository";
 
 const owner = { userId: 1 };
@@ -110,7 +110,12 @@ function setup() {
     getRawMany: jest.fn().mockResolvedValue([])
   };
   const orm = {
-    findAndCount: jest.fn().mockResolvedValue([rows, rows.length]),
+    findAndCount: jest
+      .fn<
+        Promise<[typeof rows, number]>,
+        [{ where: { id?: FindOperator<number> } }]
+      >()
+      .mockResolvedValue([rows, rows.length]),
     findOne: jest.fn().mockResolvedValue(first),
     create: jest.fn((data) => data),
     save: jest.fn().mockResolvedValue(undefined),
@@ -361,7 +366,13 @@ describe("TypeOrmTransactionRepository", () => {
         where: {
           user: { id: 1 },
           origin: { id: 1 },
-          categories: { id: expect.objectContaining({ value: [3] }) },
+          id: expect.objectContaining({
+            type: "raw",
+            objectLiteralParameters: {
+              categoryOwnerId: owner.userId,
+              categoryIds: [3]
+            }
+          }),
           name: expect.objectContaining({ value: "%Compra%" }),
           description: expect.objectContaining({ value: "%mercado%" }),
           type: TransactionType.EXPENSE,
@@ -376,6 +387,9 @@ describe("TypeOrmTransactionRepository", () => {
       })
     );
 
+    const filter = orm.findAndCount.mock.lastCall?.[0].where.id;
+    expect(filter?.getSql?.("transaction.id")).toContain("transaction.id IN (");
+
     await repository.findAll({
       ...owner,
       queryParams: {
@@ -388,7 +402,13 @@ describe("TypeOrmTransactionRepository", () => {
       expect.objectContaining({
         where: {
           user: { id: 1 },
-          categories: { id: expect.objectContaining({ value: [3] }) }
+          id: expect.objectContaining({
+            type: "raw",
+            objectLiteralParameters: {
+              categoryOwnerId: owner.userId,
+              categoryIds: [3]
+            }
+          })
         }
       })
     );

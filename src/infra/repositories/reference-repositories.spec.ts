@@ -27,6 +27,7 @@ import {
 } from "@test/mocks/user.mock";
 import { IsNull, ObjectLiteral, QueryFailedError, Repository } from "typeorm";
 import { TypeOrmCategoryRepository } from "./category/category.repository";
+import { FIND_CATEGORY_RANKING } from "./category/category-tree.queries";
 import { TypeOrmOriginRepository } from "./origin/origin.repository";
 import { TypeOrmSubCategoryRepository } from "./sub-category/sub-category.repository";
 import { TypeOrmUserRepository } from "./user/user.repository";
@@ -92,14 +93,16 @@ describe("TypeOrmCategoryRepository", () => {
         run: (connection: typeof manager) => Promise<unknown>
       ) => run(manager)
     );
-    const query = jest.fn().mockResolvedValue([
-      {
-        data: [],
-        ancestors: [],
-        total: 0,
-        hasCycle: false
-      }
-    ]);
+    const query = jest
+      .fn<Promise<unknown>, [string, unknown[]]>()
+      .mockResolvedValue([
+        {
+          data: [],
+          ancestors: [],
+          total: 0,
+          hasCycle: false
+        }
+      ]);
     Object.assign(repository, { manager: { transaction }, query });
     return {
       sut: new TypeOrmCategoryRepository(repository),
@@ -329,20 +332,23 @@ describe("TypeOrmCategoryRepository", () => {
     }
   );
 
-  it("ranks up to five categories and applies a requested transaction type", async () => {
-    const { repository, builder } = setup<Category>({ entity: category });
-    const sut = new TypeOrmCategoryRepository(repository);
-    await sut.getCurrentMonthTopFiveCategories(userId);
-    expect(builder.andWhere).toHaveBeenCalledTimes(2);
-    await expect(
-      sut.getCurrentMonthTopFiveCategories(userId, TransactionType.INCOME)
-    ).resolves.toEqual([{ ranking: 1, amount: "20.00" }]);
-    expect(builder.andWhere).toHaveBeenLastCalledWith(
-      "transaction.type = :type",
-      { type: TransactionType.INCOME }
-    );
-    expect(builder.limit).toHaveBeenCalledWith(5);
-  });
+  it.each([undefined, TransactionType.INCOME])(
+    "queries the category ranking for transaction type %s",
+    async (type) => {
+      const { sut, query } = setupCategoryRepository();
+      const ranking = [{ id: category.id, amount: "20.00", ranking: "1" }];
+      query.mockResolvedValueOnce(ranking);
+      await expect(
+        sut.getCurrentMonthTopFiveCategories(userId, type)
+      ).resolves.toBe(ranking);
+      expect(query).toHaveBeenCalledWith(FIND_CATEGORY_RANKING, [
+        userId,
+        expect.any(Date),
+        expect.any(Date),
+        type ?? null
+      ]);
+    }
+  );
 });
 
 describe("TypeOrmOriginRepository", () => {
@@ -508,21 +514,6 @@ describe("TypeOrmSubCategoryRepository", () => {
       id,
       category: { id: subCategory.categoryId }
     });
-  });
-
-  it("ranks subcategories with an optional transaction type", async () => {
-    const { repository, builder } = setup<SubCategory>({ entity: subCategory });
-    const sut = new TypeOrmSubCategoryRepository(repository);
-    await sut.getCurrentMonthTopFiveSubCategories(userId);
-    expect(builder.andWhere).toHaveBeenCalledTimes(2);
-    await expect(
-      sut.getCurrentMonthTopFiveSubCategories(userId, TransactionType.EXPENSE)
-    ).resolves.toEqual([{ ranking: 1, amount: "20.00" }]);
-    expect(builder.andWhere).toHaveBeenLastCalledWith(
-      "transaction.type = :type",
-      { type: TransactionType.EXPENSE }
-    );
-    expect(builder.limit).toHaveBeenCalledWith(5);
   });
 });
 

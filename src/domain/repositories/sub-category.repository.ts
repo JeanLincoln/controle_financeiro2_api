@@ -8,12 +8,6 @@ import {
   SortParams
 } from "@domain/entities/common/sort.entity";
 import { SubCategory } from "@domain/entities/sub-category.entity";
-import { TransactionType } from "@domain/entities/transaction.entity";
-
-export type BaseSubCategory = Omit<
-  SubCategory,
-  "category" | "transactions" | "categoryId"
->;
 
 export type CreateOrUpdateAllSubCategoryProps = {
   name: string;
@@ -55,15 +49,6 @@ export type SubCategoryOptionsToUseCaseParams = CommonPaginationParams &
 export type SubCategoriesFindOptionsToRepositoryParams =
   RepositoryPaginationParams & SortOrderParam & SubCategoriesSearchField;
 
-interface RankedSubCategory
-  extends Omit<BaseSubCategory, "createdAt" | "updatedAt"> {
-  ranking: number;
-  type: TransactionType;
-  amount: number;
-}
-
-export type SubCategoryRanking = RankedSubCategory[];
-
 export abstract class SubCategoryRepository {
   abstract findAll(
     userId: number,
@@ -88,8 +73,4 @@ export abstract class SubCategoryRepository {
     subCategoryId: number;
     categoryId: number;
   }): Promise<boolean>;
-  abstract getCurrentMonthTopFiveSubCategories(
-    userId: number,
-    type?: TransactionType
-  ): Promise<SubCategoryRanking>;
 }

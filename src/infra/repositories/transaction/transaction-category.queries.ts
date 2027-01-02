@@ -16,3 +16,18 @@ export const FIND_TRANSACTION_CATEGORY_PATHS = `
   FROM ancestry
   JOIN categories node ON node.id = ancestry.id AND node.user_id = $1
 `;
+
+export const FIND_TRANSACTION_IDS_IN_CATEGORY_SUBTREES = `
+  WITH RECURSIVE subtree AS (
+    SELECT id
+    FROM categories
+    WHERE user_id = :categoryOwnerId AND id = ANY(CAST(:categoryIds AS int[]))
+    UNION
+    SELECT child.id
+    FROM subtree
+    JOIN categories child ON child.parent_id = subtree.id AND child.user_id = :categoryOwnerId
+  )
+  SELECT link.transaction_id
+  FROM subtree
+  JOIN transactions_categories link ON link.category_id = subtree.id
+`;

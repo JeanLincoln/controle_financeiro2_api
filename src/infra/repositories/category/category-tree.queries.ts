@@ -88,3 +88,39 @@ export const FIND_CATEGORY_REMOVAL = `
          ) AS "hasNameConflict"
   FROM target
 `;
+
+export const FIND_CATEGORY_RANKING = `
+  WITH RECURSIVE monthly_transactions AS (
+    SELECT id, type, amount
+    FROM transactions
+    WHERE user_id = $1 AND transaction_date BETWEEN $2 AND $3
+      AND ($4::transactions_type_enum IS NULL OR type = $4)
+  ), direct_assignments AS (
+    SELECT link.transaction_id, category.id AS category_id, category.parent_id
+    FROM monthly_transactions transaction
+    JOIN transactions_categories link ON link.transaction_id = transaction.id
+    JOIN categories category ON category.id = link.category_id AND category.user_id = $1
+  ), ancestry AS (
+    SELECT DISTINCT category_id AS direct_id, category_id, parent_id
+    FROM direct_assignments
+    UNION
+    SELECT ancestry.direct_id, parent.id, parent.parent_id
+    FROM ancestry
+    JOIN categories parent ON parent.id = ancestry.parent_id AND parent.user_id = $1
+  ), attributed_transactions AS (
+    SELECT DISTINCT assignment.transaction_id, ancestry.category_id
+    FROM direct_assignments assignment
+    JOIN ancestry ON ancestry.direct_id = assignment.category_id
+  )
+  SELECT category.id, category.name, category.icon, category.color,
+         transaction.type, SUM(transaction.amount) AS amount,
+         ROW_NUMBER() OVER (
+           ORDER BY SUM(transaction.amount) DESC, category.id, transaction.type
+         ) AS ranking
+  FROM attributed_transactions attribution
+  JOIN monthly_transactions transaction ON transaction.id = attribution.transaction_id
+  JOIN categories category ON category.id = attribution.category_id
+  GROUP BY category.id, transaction.type
+  ORDER BY ranking
+  LIMIT 5
+`;

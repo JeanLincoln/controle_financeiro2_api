@@ -34,10 +34,6 @@ export class SubCategoryRepositoryStub implements SubCategoryRepository {
     return true;
   }
 
-  async getCurrentMonthTopFiveSubCategories() {
-    return Promise.resolve([]);
-  }
-
   async findAll(): Promise<RepositoryToPaginationReturn<SubCategory>> {
     return Promise.resolve({
       data: [],

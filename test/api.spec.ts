@@ -757,7 +757,7 @@ describe("API routes", () => {
     ["delete", "/users", 204],
     ["get", "/dashboard/balance", 200],
     ["get", "/dashboard/category-ranking?type=EXPENSE", 200],
-    ["get", "/dashboard/sub-category-ranking?type=EXPENSE", 200],
+    ["get", "/dashboard/sub-category-ranking?type=EXPENSE", 404],
     ["get", "/dashboard/transaction-ranking?type=EXPENSE", 200],
     ["get", "/dashboard/origin-ranking?type=EXPENSE", 200],
     ["get", `/dashboard/transaction-graph?${dateRange}`, 200],
@@ -1403,8 +1403,7 @@ describe("API routes", () => {
   });
 
   it("uses the current session for private balance and rankings", async () => {
-    const { transactions, categories, subCategories, origins } =
-      context.fixtures!;
+    const { transactions, categories, origins } = context.fixtures!;
     const balance = jest.spyOn(transactions, "getCurrentBalance");
     const transactionRanking = jest.spyOn(
       transactions,
@@ -1413,10 +1412,6 @@ describe("API routes", () => {
     const categoryRanking = jest.spyOn(
       categories,
       "getCurrentMonthTopFiveCategories"
-    );
-    const subCategoryRanking = jest.spyOn(
-      subCategories,
-      "getCurrentMonthTopFiveSubCategories"
     );
     const originRanking = jest.spyOn(origins, "getCurrentMonthTopFiveOrigins");
     const emptyMonth = {
@@ -1445,12 +1440,7 @@ describe("API routes", () => {
     });
     expect(balance).toHaveBeenCalledWith({ userId: USER_MOCK_2.id });
 
-    for (const ranking of [
-      "transaction",
-      "category",
-      "sub-category",
-      "origin"
-    ]) {
+    for (const ranking of ["transaction", "category", "origin"]) {
       await client
         .get(`/dashboard/${ranking}-ranking`)
         .set("Cookie", context.otherCookie!)
@@ -1462,10 +1452,6 @@ describe("API routes", () => {
       type: TransactionType.EXPENSE
     });
     expect(categoryRanking).toHaveBeenCalledWith(
-      USER_MOCK_2.id,
-      TransactionType.EXPENSE
-    );
-    expect(subCategoryRanking).toHaveBeenCalledWith(
       USER_MOCK_2.id,
       TransactionType.EXPENSE
     );

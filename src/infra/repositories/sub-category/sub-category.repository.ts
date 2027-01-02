@@ -1,16 +1,13 @@
 import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
 import { SubCategory } from "@domain/entities/sub-category.entity";
-import { TransactionType } from "@domain/entities/transaction.entity";
 import {
   CreateOrUpdateAllSubCategoryProps,
   SubCategoriesFindOptionsToRepositoryParams,
   SubCategoryFindAllToRepositoryParams,
   SubCategoryOption,
-  SubCategoryRanking,
   SubCategoryRepository
 } from "@domain/repositories/sub-category.repository";
 import { InjectRepository } from "@nestjs/typeorm";
-import { getLastAndCurrentDates } from "@utils/time/get-last-and-current-dates";
 import { In, Repository } from "typeorm";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
 
@@ -173,51 +170,5 @@ export class TypeOrmSubCategoryRepository implements SubCategoryRepository {
       category: { id: categoryId }
     });
     return result.affected === 1;
-  }
-
-  async getCurrentMonthTopFiveSubCategories(
-    userId: number,
-    type?: TransactionType
-  ): Promise<SubCategoryRanking> {
-    const { currentMonthStart, currentMonthEnd } = getLastAndCurrentDates();
-    const TOP_FIVE_SUB_CATEGORIES = 5;
-
-    const queryBuilder = this.subCategoryRepository
-      .createQueryBuilder("subCategory")
-      .innerJoin("subCategory.category", "categories")
-      .innerJoin("subCategory.transactions", "transaction")
-      .where("categories.user.id = :userId", { userId })
-      .andWhere("transaction.transactionDate >= :start", {
-        start: currentMonthStart
-      })
-      .andWhere("transaction.transactionDate <= :end", {
-        end: currentMonthEnd
-      });
-
-    if (type) {
-      queryBuilder.andWhere("transaction.type = :type", { type });
-    }
-
-    return await queryBuilder
-      .groupBy("subCategory.id")
-      .addGroupBy("subCategory.name")
-      .addGroupBy("subCategory.icon")
-      .addGroupBy("subCategory.color")
-      .addGroupBy("transaction.type")
-      .orderBy("SUM(transaction.amount)", "DESC")
-      .limit(TOP_FIVE_SUB_CATEGORIES)
-      .select([
-        "subCategory.id as id",
-        "subCategory.name as name",
-        "subCategory.icon as icon",
-        "subCategory.color as color",
-        "transaction.type as type",
-        "SUM(transaction.amount) as amount"
-      ])
-      .addSelect(
-        `ROW_NUMBER() OVER (ORDER BY SUM(transaction.amount) DESC)`,
-        "ranking"
-      )
-      .getRawMany();
   }
 }
