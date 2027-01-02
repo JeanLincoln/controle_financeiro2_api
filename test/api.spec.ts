@@ -15,10 +15,7 @@ import {
 import { OriginRepository } from "@domain/repositories/origin.repository";
 import { PaymentMethodRepository } from "@domain/repositories/payment-method.repository";
 import { SubCategoryRepository } from "@domain/repositories/sub-category.repository";
-import {
-  InstallmentScope,
-  TransactionRepository
-} from "@domain/repositories/transaction.repository";
+import { TransactionRepository } from "@domain/repositories/transaction.repository";
 import { UserRepository } from "@domain/repositories/user.repository";
 import { createHttpValidationPipe } from "@infra/config/http-validation";
 import { SwaggerConfig } from "@infra/config/swagger/swagger.config";
@@ -27,6 +24,7 @@ import { DashboardModule } from "@infra/modules/dashboard/dashboard.module";
 import { DatabaseModule } from "@infra/modules/database/database.module";
 import { HealthModule } from "@infra/modules/health/health.module";
 import { PaymentMethodModule } from "@infra/modules/payment-method/payment-method.module";
+import { SubCategoryModule } from "@infra/modules/sub-category/sub-category.module";
 import { TypeOrmPaymentMethodRepository } from "@infra/repositories/payment-method/payment-method.repository";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
@@ -83,8 +81,7 @@ describe("API routes", () => {
   const transactionPath = `/transaction/${transaction.id}`;
   const transactionRelations = {
     origin: ORIGIN_MOCK,
-    categories: [category],
-    subCategories: [subCategory]
+    categoryIds: [category.id]
   };
   const transactionInput = {
     name: "Compra",
@@ -93,8 +90,7 @@ describe("API routes", () => {
     transactionDate: "2025-01-31",
     originId: ORIGIN_MOCK.id,
     paymentMethodId: PAYMENT_METHOD_MOCK.id,
-    categoriesIds: [category.id],
-    subCategoriesIds: [subCategory.id]
+    categoryIds: [category.id]
   };
   const transactionData = {
     name: transactionInput.name,
@@ -186,6 +182,7 @@ describe("API routes", () => {
           load: [() => ({ JWT_SECRET: "test-signing-key-only" })]
         }),
         TransactionModule,
+        SubCategoryModule,
         PaymentMethodModule,
         DashboardModule,
         HealthModule
@@ -1133,6 +1130,46 @@ describe("API routes", () => {
     });
   });
 
+  it("uses an empty category list on creation and preserves category assignments on a neutral edit", async () => {
+    const { transactions } = context.fixtures!;
+    const create = jest.spyOn(transactions, "create");
+    const update = jest.spyOn(transactions, "update");
+    const client = request(context.app!.getHttpServer());
+    const body = { ...transactionInput, categoryIds: undefined };
+
+    await client
+      .post("/transaction")
+      .set("Cookie", context.cookie!)
+      .send({ ...body, idempotencyKey })
+      .expect(201);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        relations: { origin: ORIGIN_MOCK, categoryIds: [] }
+      })
+    );
+
+    await client
+      .put(transactionPath)
+      .set("Cookie", context.cookie!)
+      .send(body)
+      .expect(200);
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        relations: { origin: ORIGIN_MOCK, categoryIds: undefined }
+      })
+    );
+    await client
+      .put(transactionPath)
+      .set("Cookie", context.cookie!)
+      .send({ ...body, categoryIds: [] })
+      .expect(200);
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        relations: { origin: ORIGIN_MOCK, categoryIds: [] }
+      })
+    );
+  });
+
   it("requires a payment method on creation and hides methods owned by another user", async () => {
     const client = request(context.app!.getHttpServer());
     const create = jest.spyOn(context.fixtures!.transactions, "create");
@@ -1188,42 +1225,42 @@ describe("API routes", () => {
     expect(remove).toHaveBeenCalledWith({ transaction });
   });
 
-  it("preserves explicit false query flags and a nullable description when editing installments", async () => {
+  it("edits a complete purchase through the group route and rejects editing its individual parcel", async () => {
     const { transactions } = context.fixtures!;
-    const installment = {
-      ...transaction,
-      installmentGroupId: 1,
-      installmentNumber: 1
-    };
+    const installment = { ...transaction, installmentGroupId: 17 };
     jest.spyOn(transactions, "findById").mockResolvedValueOnce(installment);
     const update = jest.spyOn(transactions, "updateInstallments");
+    const updateSingle = jest.spyOn(transactions, "update");
+    const client = request(context.app!.getHttpServer());
+    const payload = {
+      ...transactionInput,
+      paymentMethodId: undefined,
+      description: null
+    };
+    const groupPath = "/transaction/installments/17";
 
-    await request(context.app!.getHttpServer())
+    await client
       .put(transactionPath)
       .set("Cookie", context.cookie!)
-      .query({
-        scope: InstallmentScope.ALL,
-        changeAmount: "false",
-        changeDate: "false"
-      })
-      .send({
-        ...transactionInput,
-        paymentMethodId: undefined,
-        description: null,
-        transactionDate: "2025-01-31T00:00:00.000Z"
-      })
+      .send(payload)
+      .expect(409, { message: "Edite a compra parcelada pelo parcelamento." });
+    expect(updateSingle).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    await client
+      .put(groupPath)
+      .set("Cookie", context.cookie!)
+      .send({ ...payload, scope: "SINGLE" })
+      .expect(400);
+    await client
+      .put(groupPath)
+      .set("Cookie", context.cookie!)
+      .send(payload)
       .expect(200);
-
     expect(update).toHaveBeenCalledWith({
       userId: USER_MOCK.id,
-      transaction: installment,
+      groupId: 17,
       relations: transactionRelations,
-      data: { ...transactionData, description: null },
-      options: {
-        scope: InstallmentScope.ALL,
-        changeAmount: false,
-        changeDate: false
-      }
+      data: { ...transactionData, description: null }
     });
   });
 
@@ -1234,8 +1271,10 @@ describe("API routes", () => {
     { paymentMethodId: "101" },
     { paymentMethodId: 0 },
     { paymentMethodId: 2_147_483_648 },
-    { categoriesIds: [true] },
-    { subCategoriesIds: "1" },
+    { categoryIds: [true] },
+    { categoryIds: null },
+    { categoriesIds: [1] },
+    { subCategoriesIds: [] },
     { name: 123 }
   ])("rejects invalid transaction body %o before writing", async (fields) => {
     const client = request(context.app!.getHttpServer());
@@ -1282,8 +1321,7 @@ describe("API routes", () => {
 
   it.each([
     ["origin", { originId: ORIGIN_MOCK_2.id }],
-    ["category", { categoriesIds: [otherCategory.id] }],
-    ["subcategory", { subCategoriesIds: [otherSubCategory.id] }]
+    ["category", { categoryIds: [otherCategory.id] }]
   ] as const)(
     "rejects another owner's %s before writing",
     async (_, relation) => {
@@ -1316,8 +1354,7 @@ describe("API routes", () => {
       .mockResolvedValueOnce({ data: [transaction], total: 3 });
     const query = {
       originId: ORIGIN_MOCK.id,
-      categoriesIds: [category.id],
-      subCategoriesIds: [subCategory.id],
+      categoryIds: [category.id],
       transactionDate: "2025-01-31",
       limit: 1,
       page: 2,
@@ -1348,8 +1385,7 @@ describe("API routes", () => {
       userId: USER_MOCK.id,
       queryParams: expect.objectContaining({
         originId: query.originId,
-        categoriesIds: query.categoriesIds,
-        subCategoriesIds: query.subCategoriesIds,
+        categoryIds: query.categoryIds,
         transactionDate: new Date("2025-01-31"),
         skip: 1,
         take: 1,

@@ -1,6 +1,6 @@
 import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
-import { Transaction } from "@domain/entities/transaction.entity";
 import {
+  TransactionRead,
   TransactionRepository,
   InstallmentCreateResult,
   InstallmentGroupResult,
@@ -36,11 +36,11 @@ export class TransactionRepositoryStub implements TransactionRepository {
     return Promise.resolve();
   }
 
-  findAll(): Promise<RepositoryToPaginationReturn<Transaction>> {
+  findAll(): Promise<RepositoryToPaginationReturn<TransactionRead>> {
     return Promise.resolve({ data: [], total: 0 });
   }
 
-  findById(): Promise<Transaction | null> {
+  findById(): Promise<TransactionRead | null> {
     return Promise.resolve(null);
   }
 

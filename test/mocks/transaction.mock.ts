@@ -1,6 +1,7 @@
 import { USER_MOCK, USER_MOCK_2 } from "./user.mock";
 import {
   CreateOrUpdateAllTransactionProps,
+  TransactionRead,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "./origin.mock";
@@ -31,7 +32,9 @@ export const CREATE_OR_UPDATE_TRANSACTION_MOCK: CreateOrUpdateAllTransactionProp
     type: TransactionType.INCOME
   };
 
-export const TRANSACTIONS_MOCK: Transaction[] = Array.from(
+type TransactionFixture = Transaction & TransactionRead;
+
+export const TRANSACTIONS_MOCK: TransactionFixture[] = Array.from(
   { length: 10 },
   (_, index) => ({
     id: index + 1,
@@ -42,6 +45,8 @@ export const TRANSACTIONS_MOCK: Transaction[] = Array.from(
     amount: (index + 1) * 10,
     transactionDate: new Date(),
     categories: [],
+    categoryIds: [],
+    categoryAncestors: [],
     subCategories: [],
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -64,12 +69,14 @@ export const EXPENSE_TRANSACTIONS_MOCK: Transaction[] =
     (transaction) => transaction.type === TransactionType.EXPENSE
   );
 
-export const USER_1_TRANSACTIONS_MOCK: Transaction[] = TRANSACTIONS_MOCK.filter(
-  (transaction) => transaction.user.id === USER_MOCK.id
-);
-export const USER_2_TRANSACTIONS_MOCK: Transaction[] = TRANSACTIONS_MOCK.filter(
-  (transaction) => transaction.user.id === USER_MOCK_2.id
-);
+export const USER_1_TRANSACTIONS_MOCK: TransactionFixture[] =
+  TRANSACTIONS_MOCK.filter(
+    (transaction) => transaction.user.id === USER_MOCK.id
+  );
+export const USER_2_TRANSACTIONS_MOCK: TransactionFixture[] =
+  TRANSACTIONS_MOCK.filter(
+    (transaction) => transaction.user.id === USER_MOCK_2.id
+  );
 
 const TRANSACTION_PAGINATION_META_MOCK: PaginationMeta = {
   page: 1,

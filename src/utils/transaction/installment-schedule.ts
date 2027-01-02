@@ -80,13 +80,29 @@ export function installmentSchedule({
     );
   }
   const first = calendarDate({ value: firstDate });
-  const amountPerInstallmentInCents = Math.floor(totalInCents / count);
-  const remainingCents = totalInCents % count;
+  return distributeInstallmentAmount({ totalInCents, count }).map(
+    (amount, index) => ({
+      installmentNumber: index + 1,
+      amount,
+      transactionDate: dateInMonth({ first, offset: index })
+    })
+  );
+}
 
-  return Array.from({ length: count }, (_, index) => ({
-    installmentNumber: index + 1,
-    amount:
-      (amountPerInstallmentInCents + (index < remainingCents ? 1 : 0)) / 100,
-    transactionDate: dateInMonth({ first, offset: index })
-  }));
+export function distributeInstallmentAmount({
+  totalInCents,
+  count
+}: {
+  totalInCents: number;
+  count: number;
+}): number[] {
+  if (totalInCents < count) {
+    throw new Error("Cada parcela deve valer pelo menos R$ 0,01.");
+  }
+  const base = Math.floor(totalInCents / count);
+  const remainder = totalInCents % count;
+  return Array.from(
+    { length: count },
+    (_, index) => (base + (index < remainder ? 1 : 0)) / 100
+  );
 }

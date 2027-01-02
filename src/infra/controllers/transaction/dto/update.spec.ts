@@ -1,58 +1,5 @@
-import { ValidationPipe } from "@nestjs/common";
 import { strictBodyValidationPipe } from "@infra/config/http-validation";
-import {
-  UpdateTransactionBodyDto,
-  UpdateTransactionQueryDto
-} from "./update.dto";
-
-const pipe = new ValidationPipe({
-  transform: true,
-  transformOptions: { enableImplicitConversion: true },
-  whitelist: true,
-  forbidNonWhitelisted: true
-});
-
-describe("UpdateTransactionQueryDto", () => {
-  it("uses the single scope and parses boolean query strings", async () => {
-    await expect(
-      pipe.transform(
-        { changeAmount: "false", changeDate: "true" },
-        { type: "query", metatype: UpdateTransactionQueryDto }
-      )
-    ).resolves.toMatchObject({
-      scope: "SINGLE",
-      changeAmount: false,
-      changeDate: true
-    });
-  });
-
-  it("accepts bulk updates with reversed flags", async () => {
-    await expect(
-      pipe.transform(
-        { scope: "ALL", changeAmount: "true", changeDate: "false" },
-        { type: "query", metatype: UpdateTransactionQueryDto }
-      )
-    ).resolves.toMatchObject({
-      scope: "ALL",
-      changeAmount: true,
-      changeDate: false
-    });
-  });
-
-  it.each([
-    { scope: null },
-    { scope: "FUTURE" },
-    { changeAmount: "yes" },
-    { changeDate: "yes" }
-  ])("rejects invalid update options: %o", async (query) => {
-    await expect(
-      pipe.transform(query, {
-        type: "query",
-        metatype: UpdateTransactionQueryDto
-      })
-    ).rejects.toThrow();
-  });
-});
+import { UpdateTransactionBodyDto } from "./update.dto";
 
 describe("UpdateTransactionBodyDto", () => {
   const body = {
@@ -62,8 +9,7 @@ describe("UpdateTransactionBodyDto", () => {
     transactionDate: "2026-04-30",
     originId: 1,
     paymentMethodId: 101,
-    categoriesIds: [],
-    subCategoriesIds: []
+    categoryIds: []
   };
   const metadata = {
     type: "body",
@@ -83,6 +29,7 @@ describe("UpdateTransactionBodyDto", () => {
     { installments: { count: 3 } },
     { installmentGroupId: 1 },
     { installmentNumber: 2 },
+    { scope: "SINGLE" },
     { idempotencyKey: "7bdb1c10-5f3a-43bd-b80e-3d37a4a41ada" }
   ])("rejects creation and server-managed fields: %o", async (fields) => {
     await expect(

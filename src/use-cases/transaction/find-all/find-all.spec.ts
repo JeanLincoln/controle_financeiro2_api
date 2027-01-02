@@ -1,9 +1,7 @@
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
-import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
-import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.stub";
 import { FindAllTransactionUseCase } from "./find-all.use-case";
@@ -26,7 +24,6 @@ describe("FindAllTransactionUseCase", () => {
     const paginationUseCase: PaginationUseCase = new PaginationUseCase();
     const originRepository = new OriginRepositoryStub();
     const categoryRepository = new CategoryRepositoryStub();
-    const subCategoryRepository = new SubCategoryRepositoryStub();
     const findCategoryByIdUseCase = new FindCategoryByIdUseCase(
       categoryRepository
     );
@@ -34,11 +31,7 @@ describe("FindAllTransactionUseCase", () => {
       transactionsRepository,
       paginationUseCase,
       new FindOriginByIdUseCase(originRepository),
-      findCategoryByIdUseCase,
-      new FindSubCategoryByIdUseCase(
-        subCategoryRepository,
-        findCategoryByIdUseCase
-      )
+      findCategoryByIdUseCase
     );
 
     return { transactionsRepository, originRepository, sut };

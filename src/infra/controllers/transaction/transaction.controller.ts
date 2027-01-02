@@ -31,13 +31,12 @@ import { FindAllTransactionUseCase } from "@use-cases/transaction/find-all/find-
 import { UpdateTransactionUseCase } from "@use-cases/transaction/update/update.use-case";
 import {
   UpdateTransactionBodyDto,
-  UpdateTransactionParamDto,
-  UpdateTransactionQueryDto
+  UpdateTransactionParamDto
 } from "./dto/update.dto";
 import { DeleteTransactionUseCase } from "@use-cases/transaction/delete/delete.use-case";
 import { DeleteTransactionParamDto } from "./dto/delete.dto";
 import { TransactionScopeQueryDto } from "./dto/transaction.dto";
-import { Transaction } from "@domain/entities/transaction.entity";
+import { TransactionRead } from "@domain/repositories/transaction.repository";
 import { PaginatedResult } from "@domain/entities/common/pagination.entity";
 import {
   FindAllTransactionsQueryParamDto,
@@ -75,20 +74,13 @@ export class TransactionController {
     @Req() req: AuthenticatedRequest,
     @Body(strictBodyValidationPipe) body: CreateTransactionDto
   ) {
-    const {
-      originId,
-      paymentMethodId,
-      categoriesIds,
-      subCategoriesIds,
-      ...data
-    } = body;
+    const { originId, paymentMethodId, categoryIds, ...data } = body;
     return this.createTransactionUseCase.execute({
       userId: req.user.id,
       relationIds: {
         originId,
         paymentMethodId,
-        categoriesIds,
-        subCategoriesIds
+        categoryIds
       },
       input: data
     });
@@ -96,7 +88,8 @@ export class TransactionController {
 
   @Get("installments/:groupId")
   @ApiOperation({
-    summary: "Lista parcelas por número, com totais original e atual do grupo."
+    summary:
+      "Lista parcelas por número, com categorias diretas, ancestrais e totais do grupo."
   })
   findInstallmentGroup(
     @Req() req: AuthenticatedRequest,
@@ -112,11 +105,15 @@ export class TransactionController {
   }
 
   @Get()
+  @ApiOperation({
+    description:
+      "categoryIds contém os vínculos diretos e categoryAncestors contém os nós implícitos."
+  })
   async findAll(
     @Req() req: AuthenticatedRequest,
     @Query()
     queryParams: FindAllTransactionsQueryParamDto
-  ): Promise<PaginatedResult<Transaction>> {
+  ): Promise<PaginatedResult<TransactionRead>> {
     return this.findAllTransactionUseCase.execute({
       userId: req.user.id,
       queryParams
@@ -124,6 +121,10 @@ export class TransactionController {
   }
 
   @Get(":transactionId")
+  @ApiOperation({
+    description:
+      "categoryIds contém os vínculos diretos e categoryAncestors contém os nós implícitos."
+  })
   async findById(
     @Req() req: AuthenticatedRequest,
     @Param() params: FindTransactionByIdParamDto
@@ -134,7 +135,37 @@ export class TransactionController {
     });
   }
 
+  @Put("installments/:groupId")
+  @ApiOperation({
+    summary: "Altera a compra parcelada inteira.",
+    description:
+      "Informe em amount o total das parcelas existentes e em transactionDate a data da primeira delas. Alterar esses campos recalcula valores ou datas em todo o grupo."
+  })
+  @ApiBadRequestResponse({
+    description: "Valor, calendário ou relacionamento inválido."
+  })
+  @ApiNotFoundResponse({
+    description: "Parcelamento indisponível para o usuário."
+  })
+  async updateInstallmentGroup(
+    @Req() req: AuthenticatedRequest,
+    @Param() { groupId }: FindTransactionGroupParamDto,
+    @Body(strictBodyValidationPipe) body: UpdateTransactionBodyDto
+  ) {
+    const { originId, paymentMethodId, categoryIds, ...data } = body;
+    return this.updateTransactionUseCase.executeInstallmentGroup({
+      userId: req.user.id,
+      groupId,
+      relationIds: { originId, paymentMethodId, categoryIds },
+      data
+    });
+  }
+
   @Put(":transactionId")
+  @ApiOperation({ summary: "Altera uma transação avulsa." })
+  @ApiConflictResponse({
+    description: "Parcelas devem ser editadas pela rota do parcelamento."
+  })
   @ApiBadRequestResponse({
     description:
       "Invalid data or archived method selected for a new assignment."
@@ -146,27 +177,18 @@ export class TransactionController {
     @Req() req: AuthenticatedRequest,
     @Param() params: UpdateTransactionParamDto,
     @Body(strictBodyValidationPipe)
-    transactionData: UpdateTransactionBodyDto,
-    @Query() options: UpdateTransactionQueryDto
+    transactionData: UpdateTransactionBodyDto
   ) {
-    const {
-      originId,
-      paymentMethodId,
-      categoriesIds,
-      subCategoriesIds,
-      ...data
-    } = transactionData;
+    const { originId, paymentMethodId, categoryIds, ...data } = transactionData;
     return this.updateTransactionUseCase.execute({
       userId: req.user.id,
       transactionId: params.transactionId,
       relationIds: {
         originId,
         paymentMethodId,
-        categoriesIds,
-        subCategoriesIds
+        categoryIds
       },
-      data,
-      options
+      data
     });
   }
 

@@ -1,5 +1,7 @@
-import { Transaction } from "@domain/entities/transaction.entity";
-import { TransactionRepository } from "@domain/repositories/transaction.repository";
+import {
+  TransactionRead,
+  TransactionRepository
+} from "@domain/repositories/transaction.repository";
 import {
   ForbiddenException,
   Injectable,
@@ -16,7 +18,7 @@ export class FindTransactionByIdUseCase {
   }: {
     userId: number;
     transactionId: number;
-  }): Promise<Transaction> {
+  }): Promise<TransactionRead> {
     const transaction = await this.transactionRepository.findById({
       transactionId
     });

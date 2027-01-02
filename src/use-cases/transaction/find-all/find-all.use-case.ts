@@ -1,13 +1,12 @@
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
-import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import {
   CommonPaginationParams,
   PaginatedResult
 } from "@domain/entities/common/pagination.entity";
-import { Transaction } from "@domain/entities/transaction.entity";
 import {
   InstallmentGroupResult,
+  TransactionRead,
   TransactionRepository,
   TransactionFindAllToUseCase
 } from "@domain/repositories/transaction.repository";
@@ -23,7 +22,7 @@ type FindInstallmentGroupResult = Pick<
   InstallmentGroupResult,
   "group" | "currentTotalAmount" | "remainingCount"
 > &
-  PaginatedResult<Transaction>;
+  PaginatedResult<TransactionRead>;
 
 @Injectable()
 export class FindAllTransactionUseCase {
@@ -31,8 +30,7 @@ export class FindAllTransactionUseCase {
     private readonly transactionsRepository: TransactionRepository,
     private readonly paginationUseCase: PaginationUseCase,
     private readonly findOriginByIdUseCase: FindOriginByIdUseCase,
-    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase,
-    private readonly findSubCategoryByIdUseCase: FindSubCategoryByIdUseCase
+    private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase
   ) {}
 
   async execute({
@@ -41,23 +39,18 @@ export class FindAllTransactionUseCase {
   }: {
     userId: number;
     queryParams: TransactionFindAllToUseCase;
-  }): Promise<PaginatedResult<Transaction>> {
+  }): Promise<PaginatedResult<TransactionRead>> {
     const { page, limit, sortBy, sortOrder, ...filters } = queryParams;
-    const { originId, categoriesIds, subCategoriesIds } = filters;
+    const { originId, categoryIds } = filters;
 
     await this.findCategoryByIdUseCase.findAll({
       userId,
-      categoriesIds: categoriesIds ?? []
+      categoriesIds: categoryIds ?? []
     });
 
     if (originId != null) {
       await this.findOriginByIdUseCase.execute({ userId, originId });
     }
-
-    await this.findSubCategoryByIdUseCase.findAll({
-      userId,
-      subCategoriesIds: subCategoriesIds ?? []
-    });
 
     const { paginationParams, repositoryParams, createPaginationResult } =
       await this.paginationUseCase.execute(page, limit);

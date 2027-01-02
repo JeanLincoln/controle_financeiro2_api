@@ -5,10 +5,8 @@ import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { ConflictException } from "@nestjs/common";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
-import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
-import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import {
   CreateTransactionData,
   TransactionRepository,
@@ -19,15 +17,13 @@ import { CreateTransactionUseCase } from "./create.use-case";
 import { TransactionRepositoryStub } from "@test/stubs/repositories/transaction.stub";
 import { USER_MOCK } from "@test/mocks/user.mock";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
-import { USER_1_SUB_CATEGORIES_MOCK } from "@test/mocks/sub-category.mock";
 import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
 import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 
 describe("CreateTransactionUseCase", () => {
   const relations = {
     origin: ORIGIN_MOCK,
-    categories: USER_1_CATEGORIES_MOCK,
-    subCategories: USER_1_SUB_CATEGORIES_MOCK
+    categoryIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id)
   };
 
   const key = "7bdb1c10-5f3a-43bd-b80e-3d37a4a41ada";
@@ -42,8 +38,7 @@ describe("CreateTransactionUseCase", () => {
   const relationIds = {
     originId: ORIGIN_MOCK.id,
     paymentMethodId: PAYMENT_METHOD_MOCK.id,
-    categoriesIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id),
-    subCategoriesIds: USER_1_SUB_CATEGORIES_MOCK.map(({ id }) => id)
+    categoryIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id)
   };
 
   function setupTest() {
@@ -52,8 +47,6 @@ describe("CreateTransactionUseCase", () => {
     const originRepository = new OriginRepositoryStub();
     const categoryRepository: CategoryRepositoryStub =
       new CategoryRepositoryStub();
-    const subCategoryRepository: SubCategoryRepositoryStub =
-      new SubCategoryRepositoryStub();
     const findCategoryByIdUseCase = new FindCategoryByIdUseCase(
       categoryRepository
     );
@@ -61,9 +54,6 @@ describe("CreateTransactionUseCase", () => {
     jest
       .spyOn(categoryRepository, "findByIds")
       .mockResolvedValue(USER_1_CATEGORIES_MOCK);
-    jest
-      .spyOn(subCategoryRepository, "findByIds")
-      .mockResolvedValue(USER_1_SUB_CATEGORIES_MOCK);
     const paymentMethodRepository: PaymentMethodRepository = {
       findAll: jest.fn(),
       findById: jest.fn().mockResolvedValue(PAYMENT_METHOD_MOCK),
@@ -75,10 +65,6 @@ describe("CreateTransactionUseCase", () => {
       transactionRepository,
       new FindOriginByIdUseCase(originRepository),
       findCategoryByIdUseCase,
-      new FindSubCategoryByIdUseCase(
-        subCategoryRepository,
-        findCategoryByIdUseCase
-      ),
       new FindPaymentMethodByIdUseCase(paymentMethodRepository)
     );
 
@@ -100,7 +86,6 @@ describe("CreateTransactionUseCase", () => {
       transactionRepository,
       create,
       categoryRepository,
-      subCategoryRepository,
       paymentMethodRepository,
       sut
     };
@@ -239,23 +224,8 @@ describe("CreateTransactionUseCase", () => {
   });
 
   it("normalizes the association order", async () => {
-    const {
-      transactionRepository,
-      categoryRepository,
-      subCategoryRepository,
-      create,
-      sut
-    } = setupTest();
-
+    const { transactionRepository, create, sut } = setupTest();
     const repositoryCreate = jest.spyOn(transactionRepository, "create");
-    jest
-      .mocked(categoryRepository.findByIds)
-      .mockResolvedValueOnce(relations.categories)
-      .mockResolvedValueOnce([...relations.categories].reverse());
-    jest
-      .mocked(subCategoryRepository.findByIds)
-      .mockResolvedValueOnce(relations.subCategories)
-      .mockResolvedValueOnce([...relations.subCategories].reverse());
 
     await create({ input: transaction });
     await sut.execute({
@@ -263,8 +233,10 @@ describe("CreateTransactionUseCase", () => {
       relationIds: {
         originId: relationIds.originId,
         paymentMethodId: relationIds.paymentMethodId,
-        categoriesIds: [...relationIds.categoriesIds].reverse(),
-        subCategoriesIds: [...relationIds.subCategoriesIds].reverse()
+        categoryIds: [
+          ...relationIds.categoryIds,
+          relationIds.categoryIds[0]
+        ].reverse()
       },
       input: transaction
     });

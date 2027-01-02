@@ -7,8 +7,6 @@ import {
   InstallmentScope
 } from "@domain/repositories/transaction.repository";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
-import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
-import { USER_1_SUB_CATEGORIES_MOCK } from "@test/mocks/sub-category.mock";
 import {
   applyInstallmentUpdate,
   selectInstallments
@@ -22,11 +20,7 @@ function setup() {
       transactionDate: new Date("2025-01-01")
     })
   );
-  const relations = {
-    origin: ORIGIN_MOCK,
-    categories: USER_1_CATEGORIES_MOCK,
-    subCategories: USER_1_SUB_CATEGORIES_MOCK
-  };
+  const relations = { origin: ORIGIN_MOCK };
   const input = {
     amount: 25,
     transactionDate: new Date("2025-01-31"),
@@ -52,58 +46,10 @@ describe("selectInstallments", () => {
 });
 
 describe("applyInstallmentUpdate", () => {
-  it("preserves other installments and updates both fields in single scope", () => {
+  it("updates shared fields and recalculates the total and schedule for every installment", () => {
     const { rows, relations, input } = setup();
-    applyInstallmentUpdate({
-      rows: [rows[1]],
-      options: { scope: InstallmentScope.SINGLE },
-      relations,
-      input
-    });
-
-    expect(rows[1]).toMatchObject({
-      ...relations,
-      ...input,
-      installmentNumber: 3
-    });
-    expect(rows[0].amount).toBe(20);
-  });
-
-  it("keeps each amount and date when neither bulk option is set", () => {
-    const { rows, relations, input } = setup();
-    applyInstallmentUpdate({
-      rows,
-      options: { scope: InstallmentScope.ALL },
-      relations,
-      input
-    });
-
-    expect(rows).toEqual(
-      [1, 3, 4].map((installmentNumber) =>
-        expect.objectContaining({
-          ...relations,
-          name: input.name,
-          amount: 20,
-          installmentNumber,
-          transactionDate: new Date("2025-01-01")
-        })
-      )
-    );
-  });
-
-  it("uses original installment numbers when rescheduling past a gap", () => {
-    const { rows, relations, input } = setup();
-    applyInstallmentUpdate({
-      rows,
-      options: {
-        scope: InstallmentScope.ALL,
-        changeAmount: true,
-        changeDate: true
-      },
-      relations,
-      input
-    });
-    expect(rows.map(({ amount }) => amount)).toEqual([25, 25, 25]);
+    applyInstallmentUpdate({ rows, relations, input });
+    expect(rows.map(({ amount }) => amount)).toEqual([8.34, 8.33, 8.33]);
     expect(
       rows.map(({ transactionDate }) => transactionDate.toISOString())
     ).toEqual([
@@ -111,6 +57,40 @@ describe("applyInstallmentUpdate", () => {
       "2025-03-31T00:00:00.000Z",
       "2025-04-30T00:00:00.000Z"
     ]);
+    for (const row of rows) {
+      expect(row).toMatchObject({
+        ...relations,
+        name: input.name,
+        description: input.description,
+        type: input.type
+      });
+    }
+  });
+
+  it("keeps existing amounts and dates when the total and first date match", () => {
+    const { rows, relations, input } = setup();
+    applyInstallmentUpdate({
+      rows,
+      relations,
+      input: { ...input, amount: 60, transactionDate: rows[0].transactionDate }
+    });
+    expect(rows.map(({ amount }) => amount)).toEqual([20, 20, 20]);
+    expect(rows.map(({ transactionDate }) => transactionDate)).toEqual([
+      new Date("2025-01-01"),
+      new Date("2025-01-01"),
+      new Date("2025-01-01")
+    ]);
+  });
+
+  it("rejects a total that would make one of the parcels worth zero", () => {
+    const { rows, relations, input } = setup();
+    expect(() =>
+      applyInstallmentUpdate({
+        rows,
+        relations,
+        input: { ...input, amount: 0.02 }
+      })
+    ).toThrow("Cada parcela deve valer pelo menos R$ 0,01.");
   });
 
   it("reports a schedule that exceeds the maximum year", () => {
@@ -118,7 +98,6 @@ describe("applyInstallmentUpdate", () => {
     expect(() =>
       applyInstallmentUpdate({
         rows,
-        options: { scope: InstallmentScope.ALL, changeDate: true },
         relations,
         input: { ...input, transactionDate: new Date("9999-12-31") }
       })

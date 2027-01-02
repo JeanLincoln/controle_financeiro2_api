@@ -17,7 +17,7 @@ import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
 import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 import { PAYMENT_METHOD_MOCK } from "@test/mocks/payment-method.mock";
 import { USER_1_TRANSACTIONS_MOCK } from "@test/mocks/transaction.mock";
-import { Repository } from "typeorm";
+import { IsNull, Repository } from "typeorm";
 import { TypeOrmTransactionRepository } from "./transaction.repository";
 
 const owner = { userId: 1 };
@@ -28,7 +28,7 @@ const group = Object.assign(new TransactionInstallmentGroup(), {
 const input = {
   ...owner,
   paymentMethodId: PAYMENT_METHOD_MOCK.id,
-  relations: { origin: ORIGIN_MOCK, categories: [], subCategories: [] },
+  relations: { origin: ORIGIN_MOCK },
   data: {
     name: "Compra",
     type: TransactionType.EXPENSE,
@@ -116,7 +116,7 @@ function setup() {
     save: jest.fn().mockResolvedValue(undefined),
     delete: jest.fn().mockResolvedValue(undefined),
     createQueryBuilder: jest.fn().mockReturnValue(queryBuilder),
-    manager: { transaction }
+    manager: { transaction, query: manager.query }
   };
   const repository = new TypeOrmTransactionRepository(
     orm as unknown as Repository<Transaction>
@@ -344,8 +344,7 @@ describe("TypeOrmTransactionRepository", () => {
       type: TransactionType.EXPENSE,
       amount: 10,
       originId: 1,
-      categoriesIds: [3],
-      subCategoriesIds: [5],
+      categoryIds: [3],
       transactionDate: date,
       createdAt: date,
       updatedAt: date
@@ -354,7 +353,7 @@ describe("TypeOrmTransactionRepository", () => {
     await expect(
       repository.findAll({ ...owner, queryParams })
     ).resolves.toEqual({
-      data: rows,
+      data: rows.map(({ subCategories: _legacy, ...row }) => row),
       total: rows.length
     });
     expect(orm.findAndCount).toHaveBeenLastCalledWith(
@@ -363,7 +362,6 @@ describe("TypeOrmTransactionRepository", () => {
           user: { id: 1 },
           origin: { id: 1 },
           categories: { id: expect.objectContaining({ value: [3] }) },
-          subCategories: { id: expect.objectContaining({ value: [5] }) },
           name: expect.objectContaining({ value: "%Compra%" }),
           description: expect.objectContaining({ value: "%mercado%" }),
           type: TransactionType.EXPENSE,
@@ -383,16 +381,14 @@ describe("TypeOrmTransactionRepository", () => {
       queryParams: {
         ...pagination,
         // This repository also accepts scalar relation filters at runtime.
-        categoriesIds: 3 as unknown as number[],
-        subCategoriesIds: 5 as unknown as number[]
+        categoryIds: 3 as unknown as number[]
       }
     });
     expect(orm.findAndCount).toHaveBeenLastCalledWith(
       expect.objectContaining({
         where: {
           user: { id: 1 },
-          categories: { id: expect.objectContaining({ value: [3] }) },
-          subCategories: { id: expect.objectContaining({ value: [5] }) }
+          categories: { id: expect.objectContaining({ value: [3] }) }
         }
       })
     );
@@ -416,7 +412,11 @@ describe("TypeOrmTransactionRepository", () => {
     const { repository, first, orm, manager } = setup();
     await expect(
       repository.findById({ transactionId: first.id })
-    ).resolves.toBe(first);
+    ).resolves.toMatchObject({
+      id: first.id,
+      categoryIds: [],
+      categoryAncestors: []
+    });
     expect(orm.findOne).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: first.id },
@@ -436,7 +436,7 @@ describe("TypeOrmTransactionRepository", () => {
     const data = { ...input.data, description: "Alterada" };
     await repository.update({ ...input, transaction: first, data });
     expect(manager.findOne).toHaveBeenCalledWith(Transaction, {
-      where: { id: first.id, userId: 1 },
+      where: { id: first.id, userId: 1, installmentGroupId: IsNull() },
       select: { id: true, paymentMethodId: true },
       lock: { mode: "pessimistic_write" }
     });
@@ -481,11 +481,14 @@ describe("TypeOrmTransactionRepository", () => {
     const params = {
       ...input,
       transaction: first,
-      relations: { ...input.relations, categories: [category] }
+      relations: { ...input.relations, categoryIds: [category.id] }
     };
-    manager.query.mockResolvedValueOnce([
-      { id: category.id, isArchived: false }
-    ]);
+    manager.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: category.id, isArchived: false }])
+      .mockResolvedValueOnce([
+        { id: category.id, selectedId: category.id, hasCycle: false }
+      ]);
     await repository.update(params);
     expect(manager.query).toHaveBeenCalledWith(
       expect.stringContaining("FOR KEY SHARE"),
@@ -506,24 +509,91 @@ describe("TypeOrmTransactionRepository", () => {
     const params = {
       ...input,
       transaction: first,
-      relations: { ...input.relations, categories: [category] }
+      relations: { ...input.relations, categoryIds: [category.id] }
     };
     manager.query
+      .mockResolvedValueOnce([{ id: first.id, categoryIds: [category.id] }])
+      .mockResolvedValueOnce([{ id: first.id, categoryIds: [category.id + 1] }])
       .mockResolvedValueOnce([{ id: category.id, isArchived: true }])
-      .mockResolvedValueOnce([{ linked: true }])
-      .mockResolvedValueOnce([{ id: category.id, isArchived: true }])
-      .mockResolvedValueOnce([{ linked: false }]);
+      .mockResolvedValueOnce([
+        { id: category.id, selectedId: category.id, hasCycle: false }
+      ]);
 
     await repository.update(params);
     expect(manager.query).toHaveBeenNthCalledWith(
-      2,
+      1,
       expect.stringContaining("transactions_categories"),
-      [[first.id], [category.id]]
+      [[first.id]]
     );
     await expect(repository.update(params)).rejects.toMatchObject({
       kind: "badRequest"
     });
     expect(manager.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the current ancestor chain and rejects cyclic category selections", async () => {
+    const { repository, manager, orm, first } = setup();
+    const [category, parent, otherCategory, root] = USER_1_CATEGORIES_MOCK;
+    const direct = {
+      ...category,
+      parentId: parent.id,
+      selectedId: category.id,
+      isArchived: false,
+      hasCycle: false
+    };
+    const ancestor = {
+      ...parent,
+      parentId: root.id,
+      selectedId: category.id,
+      isArchived: false,
+      hasCycle: false
+    };
+    orm.findOne.mockResolvedValueOnce({
+      ...first,
+      categories: [otherCategory, category, { ...category, id: -1 }]
+    });
+    manager.query.mockResolvedValueOnce([
+      { ...direct, id: otherCategory.id, selectedId: otherCategory.id },
+      direct,
+      { ...ancestor, id: root.id, parentId: null },
+      ancestor,
+      { ...ancestor, selectedId: otherCategory.id }
+    ]);
+    await expect(
+      repository.findById({ transactionId: first.id })
+    ).resolves.toMatchObject({
+      categoryIds: [category.id, otherCategory.id],
+      categories: [
+        { id: category.id, parentId: parent.id, isArchived: false },
+        { id: otherCategory.id, parentId: parent.id, isArchived: false }
+      ],
+      categoryAncestors: [
+        { id: parent.id, parentId: root.id },
+        { id: root.id, parentId: null }
+      ]
+    });
+    orm.findOne.mockResolvedValueOnce(null);
+    await expect(
+      repository.findById({ transactionId: first.id })
+    ).resolves.toBeNull();
+    orm.findOne.mockResolvedValueOnce({ ...first, categories: [category] });
+    manager.query.mockResolvedValueOnce([{ ...direct, hasCycle: true }]);
+    await expect(
+      repository.findById({ transactionId: first.id })
+    ).rejects.toMatchObject({ reason: "cycle" });
+
+    manager.query
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: category.id, isArchived: false }])
+      .mockResolvedValueOnce([{ ...direct, hasCycle: true }]);
+    await expect(
+      repository.update({
+        ...input,
+        transaction: first,
+        relations: { ...input.relations, categoryIds: [category.id] }
+      })
+    ).rejects.toMatchObject({ kind: "badRequest" });
+    expect(manager.save).not.toHaveBeenCalled();
   });
 
   it("uses one owner-scoped query for both months and maps exact totals", async () => {
@@ -594,7 +664,7 @@ describe("TypeOrmTransactionRepository", () => {
 
     await expect(repository.findInstallmentGroup(params)).resolves.toEqual({
       group,
-      data: rows,
+      data: rows.map(({ subCategories: _legacy, ...row }) => row),
       total: 2,
       remainingCount: 2,
       currentTotalAmount: 20
@@ -617,23 +687,28 @@ describe("TypeOrmTransactionRepository", () => {
     expect(manager.findAndCount).toHaveBeenCalledTimes(2);
   });
 
-  it("updates only the selected installments under the group lock", async () => {
-    const { repository, manager, second } = setup();
+  it("locks the group and applies the updated total and fields to every installment", async () => {
+    const { repository, manager, first, second } = setup();
     await repository.updateInstallments({
       ...input,
-      transaction: second,
-      data: { ...input.data, description: "Alterada" },
-      options: { scope: InstallmentScope.THIS_AND_FOLLOWING }
+      groupId: group.id,
+      data: { ...input.data, amount: 30.01, description: "Alterada" }
     });
-
     expect(manager.findOne).toHaveBeenCalledWith(TransactionInstallmentGroup, {
       where: { id: group.id, userId: 1 },
       lock: { mode: "pessimistic_write" }
     });
     expect(manager.save).toHaveBeenCalledWith(Transaction, [
       expect.objectContaining({
+        id: first.id,
+        description: "Alterada",
+        amount: 15.01,
+        installmentNumber: 1
+      }),
+      expect.objectContaining({
         id: second.id,
-        name: input.data.name,
+        description: "Alterada",
+        amount: 15,
         installmentNumber: 2
       })
     ]);
@@ -642,15 +717,19 @@ describe("TypeOrmTransactionRepository", () => {
       group.id,
       { updatedAt: expect.any(Date) }
     );
+
+    manager.find.mockResolvedValueOnce([]);
+    await expect(
+      repository.updateInstallments({ ...input, groupId: group.id })
+    ).rejects.toMatchObject({ kind: "notFound" });
   });
 
-  it("checks a method when any selected parcel would receive a new assignment", async () => {
-    const { repository, manager, first, second } = setup();
+  it("checks a method when any installment in the group would receive a new assignment", async () => {
+    const { repository, manager, second } = setup();
     second.paymentMethodId = PAYMENT_METHOD_MOCK.id + 2;
     const edit = {
       ...input,
-      transaction: first,
-      options: { scope: InstallmentScope.ALL }
+      groupId: group.id
     };
     manager.findOne.mockResolvedValueOnce(group).mockResolvedValueOnce({
       ...PAYMENT_METHOD_MOCK,
@@ -726,5 +805,34 @@ describe("TypeOrmTransactionRepository", () => {
         );
       }
     }
+  );
+});
+it("locks the requested categories and persists only the most specific selection", async () => {
+  const { repository, manager } = setup();
+  const [parent, child] = USER_1_CATEGORIES_MOCK;
+  manager.query.mockImplementation(async (sql: string) => {
+    if (sql.includes("FOR KEY SHARE")) {
+      return [
+        { id: parent.id, isArchived: false },
+        { id: child.id, isArchived: false }
+      ];
+    }
+    if (sql.includes("WITH RECURSIVE")) {
+      return [
+        { id: parent.id, selectedId: parent.id, hasCycle: false },
+        { id: child.id, selectedId: child.id, hasCycle: false },
+        { id: parent.id, selectedId: child.id, hasCycle: false }
+      ];
+    }
+    return [];
+  });
+  await repository.create({
+    ...input,
+    relations: { ...input.relations, categoryIds: [parent.id, child.id] }
+  });
+  expect(manager.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      categories: [{ id: child.id }]
+    })
   );
 });

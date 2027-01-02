@@ -6,13 +6,13 @@ import {
   CommonPaginationParams,
   RepositoryPaginationParams
 } from "@domain/entities/common/pagination.entity";
-import { SubCategory } from "@domain/entities/sub-category.entity";
 import {
   Transaction,
   TransactionType
 } from "@domain/entities/transaction.entity";
 import { SortParams } from "@domain/entities/common/sort.entity";
 import { FinancialCommandRequest } from "./financial-command-receipt";
+import { CategoryTreeNode } from "./category.repository";
 
 export const MAX_TRANSACTION_ID = 2_147_483_647;
 export const DUPLICATE_TRANSACTION_WINDOW_SECONDS = 60;
@@ -62,8 +62,7 @@ export type TransactionFindAllFilters = {
   createdAt?: Date;
   updatedAt?: Date;
   originId?: number;
-  categoriesIds?: number[];
-  subCategoriesIds?: number[];
+  categoryIds?: number[];
 };
 
 export type TransactionFindAllToUseCase = CommonPaginationParams &
@@ -110,23 +109,30 @@ export enum InstallmentScope {
   THIS_AND_FOLLOWING = "THIS_AND_FOLLOWING",
   ALL = "ALL"
 }
-export interface InstallmentUpdateOptions {
-  scope: InstallmentScope;
-  changeAmount?: boolean;
-  changeDate?: boolean;
-}
 export interface TransactionRelationIds {
   originId: number;
   paymentMethodId?: number;
-  categoriesIds: number[];
-  subCategoriesIds: number[];
+  categoryIds?: number[];
 }
 
 export interface TransactionRelations {
   origin: Origin;
-  categories: Category[];
-  subCategories: SubCategory[];
+  categoryIds?: number[];
 }
+
+export type TransactionRead = Omit<
+  Transaction,
+  "categories" | "subCategories"
+> & {
+  categories: (Category & Pick<CategoryTreeNode, "parentId" | "isArchived">)[];
+  categoryIds: number[];
+  categoryAncestors: CategoryTreeNode[];
+};
+
+export type TransactionWriteTarget = Pick<
+  Transaction,
+  "id" | "installmentGroupId"
+>;
 export interface InstallmentCreateResult {
   groupId: number;
   installmentsCount: number;
@@ -135,7 +141,7 @@ export interface InstallmentGroupResult {
   group: TransactionInstallmentGroup;
   currentTotalAmount: number;
   remainingCount: number;
-  data: Transaction[];
+  data: TransactionRead[];
   total: number;
 }
 export class TransactionWriteError extends Error {
@@ -193,30 +199,31 @@ export interface FindInstallmentGroupParams extends RepositoryPaginationParams {
 
 export interface InstallmentSelectionParams {
   userId: number;
-  transaction: Transaction;
+  transaction: TransactionWriteTarget;
   scope: InstallmentScope;
 }
 
 export interface UpdateTransactionParams {
   userId: number;
   paymentMethodId?: number;
-  transaction: Transaction;
+  transaction: TransactionWriteTarget;
   relations: TransactionRelations;
   data: CreateOrUpdateAllTransactionProps;
 }
 
-export interface UpdateInstallmentsParams extends UpdateTransactionParams {
-  options: InstallmentUpdateOptions;
+export interface UpdateInstallmentsParams
+  extends Omit<UpdateTransactionParams, "transaction"> {
+  groupId: number;
 }
 
 export abstract class TransactionRepository {
   abstract findAll(params: {
     userId: number;
     queryParams: TransactionFindAllToRepositoryParams;
-  }): Promise<RepositoryToPaginationReturn<Transaction>>;
+  }): Promise<RepositoryToPaginationReturn<TransactionRead>>;
   abstract findById(params: {
     transactionId: number;
-  }): Promise<Transaction | null>;
+  }): Promise<TransactionRead | null>;
   abstract create(params: CreateTransactionParams): Promise<void>;
   abstract createInstallments(
     params: CreateInstallmentsParams
@@ -229,7 +236,9 @@ export abstract class TransactionRepository {
     params: InstallmentSelectionParams
   ): Promise<void>;
   abstract update(params: UpdateTransactionParams): Promise<void>;
-  abstract delete(params: { transaction: Transaction }): Promise<void>;
+  abstract delete(params: {
+    transaction: TransactionWriteTarget;
+  }): Promise<void>;
   abstract getCurrentBalance(params: {
     userId: number;
   }): Promise<BalanceTransactionTotals>;

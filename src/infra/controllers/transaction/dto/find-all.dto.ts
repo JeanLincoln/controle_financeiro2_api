@@ -112,18 +112,7 @@ export class FindAllTransactionsQueryParamDto extends PaginationQueryDto {
   @IsOptional()
   @IsInt({ each: true })
   @Max(MAX_TRANSACTION_ID, { each: true })
-  categoriesIds?: number[];
-
-  @NumberArrayValidations({
-    description:
-      "Filter transactions that belong to any of these sub-categories. Provide an array of sub-category IDs to filter by multiple sub-categories.",
-    example: [1, 2, 3],
-    required: false
-  })
-  @IsOptional()
-  @IsInt({ each: true })
-  @Max(MAX_TRANSACTION_ID, { each: true })
-  subCategoriesIds?: number[];
+  categoryIds?: number[];
 
   @ApiPropertyOptional({
     description:

@@ -18,7 +18,6 @@ import { FinancialCommandConflictError } from "@domain/repositories/financial-co
 import { executeWithFinancialReceipt } from "@infra/repositories/common/financial-command-receipt";
 import {
   CreateInstallmentsParams,
-  InstallmentScope,
   TransactionDuplicateConfirmationError,
   TransactionsSortableFieldsEnum
 } from "@domain/repositories/transaction.repository";
@@ -72,7 +71,7 @@ async function createPurchaseFixture({
   return {
     userId: user.id,
     paymentMethodId: method.id,
-    relations: { origin, categories: [], subCategories: [] },
+    relations: { origin, categoryIds: [] },
     data: {
       name: "Compra de teste",
       type: TransactionType.EXPENSE,
@@ -387,7 +386,7 @@ describe("application schema on PostgreSQL", () => {
     });
     const { groupId } = await repository.createInstallments({
       ...purchase,
-      relations: { ...purchase.relations, categories: [category] }
+      relations: { ...purchase.relations, categoryIds: [category.id] }
     });
     const transactions = dataSource.getRepository(Transaction);
     const installments = await transactions.findBy({
@@ -427,7 +426,7 @@ describe("application schema on PostgreSQL", () => {
     });
     const { groupId } = await repository.createInstallments({
       ...purchase,
-      relations: { ...purchase.relations, categories: [child] }
+      relations: { ...purchase.relations, categoryIds: [child.id] }
     });
     const users = new TypeOrmUserRepository(dataSource.getRepository(User));
 
@@ -626,7 +625,7 @@ describe("application schema on PostgreSQL", () => {
         .findOneByOrFail({ id: child });
       const { groupId } = await repository.createInstallments({
         ...purchase,
-        relations: { ...purchase.relations, categories: [childEntity] }
+        relations: { ...purchase.relations, categoryIds: [childEntity.id] }
       });
       const searchBranch = () =>
         categories.findAll({
@@ -939,7 +938,7 @@ describe("application schema on PostgreSQL", () => {
       });
       const original = {
         ...purchase,
-        relations: { ...purchase.relations, categories: [branch] }
+        relations: { ...purchase.relations, categoryIds: [branch.id] }
       };
       const { groupId } = await repository.createInstallments(original);
       const target = { id: branch.id, userId: owner.id };
@@ -969,13 +968,9 @@ describe("application schema on PostgreSQL", () => {
       ).rejects.toMatchObject({ kind: "badRequest" });
 
       const transactions = dataSource.getRepository(Transaction);
-      const installment = await transactions.findOneByOrFail({
-        installmentGroupId: groupId
-      });
       await repository.updateInstallments({
         ...original,
-        transaction: installment,
-        options: { scope: InstallmentScope.ALL },
+        groupId,
         data: { ...original.data, name: "Revisão" }
       });
       const updated = await transactions.find({
@@ -1026,7 +1021,7 @@ describe("application schema on PostgreSQL", () => {
       });
       await repository.create({
         ...purchase,
-        relations: { ...purchase.relations, categories: [child] }
+        relations: { ...purchase.relations, categoryIds: [child.id] }
       });
       await categories.delete({ id: child.id, userId: owner.id });
       await expect(
@@ -1053,7 +1048,7 @@ describe("application schema on PostgreSQL", () => {
         );
         await writer.create({
           ...purchase,
-          relations: { ...purchase.relations, categories: [target] }
+          relations: { ...purchase.relations, categoryIds: [target.id] }
         });
         const removed = Promise.allSettled([
           categories.delete({ id: target.id, userId: owner.id })
@@ -1085,7 +1080,7 @@ describe("application schema on PostgreSQL", () => {
         const written = Promise.allSettled([
           repository.create({
             ...purchase,
-            relations: { ...purchase.relations, categories: [target] }
+            relations: { ...purchase.relations, categoryIds: [target.id] }
           })
         ]);
         await waitForCategoryWriteLock({ dataSource, clause: "FOR KEY SHARE" });
@@ -1100,6 +1095,266 @@ describe("application schema on PostgreSQL", () => {
         purchases: 0,
         installments: 0,
         receipts: 0
+      });
+    });
+  });
+
+  describe("direct transaction categories", () => {
+    const appearance = { color: "#aabbcc", icon: "cart" };
+    let purchase: CreateInstallmentsParams;
+    let owner: User;
+    let catalog: TypeOrmCategoryRepository;
+
+    beforeEach(async () => {
+      purchase = await createPurchaseFixture({ dataSource });
+      owner = await dataSource
+        .getRepository(User)
+        .findOneByOrFail({ id: purchase.userId });
+      catalog = new TypeOrmCategoryRepository(
+        dataSource.getRepository(Category)
+      );
+    });
+
+    async function category({
+      name,
+      parentId
+    }: {
+      name: string;
+      parentId?: number;
+    }) {
+      const { id } = await catalog.create(owner, {
+        name,
+        parentId,
+        ...appearance
+      });
+      return id;
+    }
+
+    async function savedTransaction({
+      name = purchase.data.name
+    }: { name?: string } = {}) {
+      return dataSource
+        .getRepository(Transaction)
+        .findOneByOrFail({ userId: owner.id, name });
+    }
+
+    it("persists a parent alone or the requested leaves, with current ancestors computed on reads", async () => {
+      const root = await category({ name: "Moradia" });
+      const branch = await category({ name: "Manutenção", parentId: root });
+      const first = await category({ name: "Elétrica", parentId: branch });
+      const second = await category({ name: "Pintura", parentId: branch });
+      const original = {
+        ...purchase,
+        relations: {
+          ...purchase.relations,
+          categoryIds: [root, branch, second, first, first]
+        }
+      };
+      await repository.create(original);
+      const { id } = await savedTransaction();
+      const detail = await repository.findById({ transactionId: id });
+      expect(detail).toMatchObject({
+        categoryIds: [first, second],
+        categories: [
+          { id: first, parentId: branch },
+          { id: second, parentId: branch }
+        ],
+        categoryAncestors: [
+          { id: root, parentId: null },
+          { id: branch, parentId: root }
+        ]
+      });
+      expect(detail).not.toHaveProperty("subCategories");
+      await expect(
+        repository.findAll({
+          userId: owner.id,
+          queryParams: {
+            take: 1,
+            skip: 0,
+            sortBy: TransactionsSortableFieldsEnum.name,
+            sortOrder: SortOrderEnum.ASC,
+            categoryIds: [first]
+          }
+        })
+      ).resolves.toMatchObject({
+        total: 1,
+        data: [
+          {
+            id,
+            categoryIds: [first, second],
+            categoryAncestors: [{ id: root }, { id: branch }]
+          }
+        ]
+      });
+
+      const parentOnly = "Só o pai";
+      await repository.create({
+        ...purchase,
+        relations: { ...purchase.relations, categoryIds: [root] },
+        data: { ...purchase.data, name: parentOnly },
+        request: { key: randomUUID(), normalizedPayload: parentOnly }
+      });
+      const other = await savedTransaction({ name: parentOnly });
+      await expect(
+        repository.findById({ transactionId: other.id })
+      ).resolves.toMatchObject({
+        categoryIds: [root],
+        categoryAncestors: []
+      });
+    });
+
+    it("preserves historical direct links when two categories are joined and separated again", async () => {
+      const first = await category({ name: "Casa" });
+      const second = await category({ name: "Oficina" });
+      const relations = { ...purchase.relations, categoryIds: [first, second] };
+      await repository.create({ ...purchase, relations });
+      const transaction = await savedTransaction();
+
+      await catalog.update(second, owner.id, {
+        name: "Oficina",
+        parentId: first,
+        ...appearance
+      });
+      await repository.update({
+        ...purchase,
+        transaction,
+        relations: { origin: relations.origin },
+        data: { ...purchase.data, description: "Edição neutra" }
+      });
+      await repository.update({ ...purchase, transaction, relations });
+      await expect(
+        repository.findById({ transactionId: transaction.id })
+      ).resolves.toMatchObject({
+        categoryIds: [first, second],
+        categoryAncestors: []
+      });
+      await catalog.update(second, owner.id, {
+        name: "Oficina",
+        parentId: null,
+        ...appearance
+      });
+      await expect(
+        repository.findById({ transactionId: transaction.id })
+      ).resolves.toMatchObject({
+        categoryIds: [first, second],
+        categories: [
+          { id: first, parentId: null },
+          { id: second, parentId: null }
+        ]
+      });
+    });
+
+    it("updates the purchase in one command and redistributes the total and dates across all installments", async () => {
+      const root = await category({ name: "Casa" });
+      const leaf = await category({ name: "Obras", parentId: root });
+      const other = await category({ name: "Mercado" });
+      const original = {
+        ...purchase,
+        relations: { ...purchase.relations, categoryIds: [root, leaf] }
+      };
+      const created = await repository.createInstallments(original);
+      const lookup = {
+        userId: owner.id,
+        groupId: created.groupId,
+        take: 10,
+        skip: 0
+      };
+      const group = (await repository.findInstallmentGroup(lookup))!;
+      expect(group.data.map(({ categoryIds }) => categoryIds)).toEqual([
+        [leaf],
+        [leaf]
+      ]);
+      expect(group.data[1].categoryAncestors).toMatchObject([{ id: root }]);
+      const newOrigin = await dataSource.getRepository(Origin).save({
+        user: owner,
+        name: "Outra carteira"
+      });
+      const changedDetails = {
+        name: "Compra atualizada",
+        description: "Descrição atualizada",
+        type: TransactionType.INCOME
+      };
+      const changedAmount = 13.25;
+      const changedDate = new Date("2025-03-15");
+      await repository.updateInstallments({
+        ...purchase,
+        groupId: created.groupId,
+        data: {
+          ...purchase.data,
+          ...changedDetails,
+          amount: changedAmount,
+          transactionDate: changedDate
+        },
+        relations: { origin: newOrigin, categoryIds: [other] }
+      });
+      const edited = (await repository.findInstallmentGroup(lookup))!;
+      expect(edited.group.originalTotalAmount).toBe(purchase.data.amount);
+      expect(edited.data).toMatchObject([
+        {
+          ...changedDetails,
+          amount: 6.63,
+          transactionDate: changedDate,
+          origin: { id: newOrigin.id },
+          categoryIds: [other]
+        },
+        {
+          ...changedDetails,
+          amount: 6.62,
+          transactionDate: new Date("2025-04-15"),
+          origin: { id: newOrigin.id },
+          categoryIds: [other]
+        }
+      ]);
+      await repository.updateInstallments({
+        ...purchase,
+        groupId: created.groupId,
+        data: {
+          ...purchase.data,
+          ...changedDetails,
+          amount: changedAmount,
+          transactionDate: changedDate
+        },
+        relations: { origin: newOrigin }
+      });
+      const unchanged = (await repository.findInstallmentGroup(lookup))!;
+      expect(unchanged.data.map(({ categoryIds }) => categoryIds)).toEqual([
+        [other],
+        [other]
+      ]);
+      expect(unchanged.data.map(({ amount }) => amount)).toEqual([6.63, 6.62]);
+      await expect(repository.createInstallments(original)).resolves.toEqual(
+        created
+      );
+
+      await repository.updateInstallments({
+        ...purchase,
+        groupId: created.groupId,
+        relations: {
+          origin: purchase.relations.origin,
+          categoryIds: [root, leaf]
+        }
+      });
+      const normalized = (await repository.findInstallmentGroup(lookup))!;
+      expect(normalized.data.map(({ categoryIds }) => categoryIds)).toEqual([
+        [leaf],
+        [leaf]
+      ]);
+      await repository.updateInstallments({
+        ...purchase,
+        groupId: created.groupId,
+        relations: { origin: purchase.relations.origin, categoryIds: [] }
+      });
+      const cleared = (await repository.findInstallmentGroup(lookup))!;
+      expect(cleared.data.map(({ categoryIds }) => categoryIds)).toEqual([
+        [],
+        []
+      ]);
+      await expect(
+        countPurchaseRows({ dataSource, userId: owner.id })
+      ).resolves.toEqual({
+        purchases: 1,
+        installments: 2,
+        receipts: 1
       });
     });
   });
@@ -1771,7 +2026,7 @@ describe("application schema on PostgreSQL", () => {
     }
   );
 
-  it("filters private installments by owner even when the other user is a platform administrator", async () => {
+  it("restricts private installment reads and updates by owner even for platform administrators", async () => {
     const owner = await createPurchaseFixture({ dataSource });
     const other = await createPurchaseFixture({ dataSource });
     await dataSource.query(
@@ -1812,6 +2067,25 @@ describe("application schema on PostgreSQL", () => {
         take: 2
       })
     ).resolves.toBeNull();
+    await expect(
+      repository.updateInstallments({
+        groupId,
+        userId: other.userId,
+        relations: other.relations,
+        data: { ...other.data, name: "Alteração indevida", amount: 20 }
+      })
+    ).rejects.toMatchObject({ kind: "notFound" });
+    await expect(
+      repository.findInstallmentGroup({
+        userId: owner.userId,
+        groupId,
+        skip: 0,
+        take: 2
+      })
+    ).resolves.toMatchObject({
+      currentTotalAmount: owner.data.amount,
+      data: [{ name: owner.data.name }, { name: owner.data.name }]
+    });
   });
 
   it("refuses to apply the mandatory method migration over an existing transaction", async () => {
@@ -1928,7 +2202,6 @@ describe("application schema on PostgreSQL", () => {
     const original = await repository.createInstallments(purchase);
     const page = { userId, groupId: original.groupId, skip: 0, take: 2 };
     const initial = (await repository.findInstallmentGroup(page))!;
-    const [first, second] = initial.data;
     for (const row of initial.data) {
       expect(row.paymentMethodId).toBe(paymentMethodId);
       expect(row.paymentMethod).toEqual({
@@ -1940,15 +2213,10 @@ describe("application schema on PostgreSQL", () => {
     }
     await repository.updateInstallments({
       userId,
-      transaction: second,
+      groupId: original.groupId,
       relations,
-      data: {
-        ...data,
-        amount: second.amount,
-        transactionDate: second.transactionDate
-      },
-      paymentMethodId: replacement!.id,
-      options: { scope: InstallmentScope.SINGLE }
+      data,
+      paymentMethodId: replacement!.id
     });
     await methods.archive({ userId, paymentMethodId });
     await expect(repository.createInstallments(purchase)).resolves.toEqual(
@@ -1963,10 +2231,9 @@ describe("application schema on PostgreSQL", () => {
 
     const edit = {
       userId,
-      transaction: first,
+      groupId: original.groupId,
       relations,
-      data: { ...data, name: "Parcelas editadas" },
-      options: { scope: InstallmentScope.ALL }
+      data: { ...data, name: "Parcelas editadas" }
     };
     await expect(
       repository.updateInstallments({ ...edit, paymentMethodId })
@@ -1983,10 +2250,10 @@ describe("application schema on PostgreSQL", () => {
       "Parcelas editadas"
     ]);
     expect(group.data.map((row) => row.paymentMethodId)).toEqual([
-      paymentMethodId,
+      replacement!.id,
       replacement!.id
     ]);
-    expect(group.data[0].paymentMethod.isActive).toBe(false);
+    expect(group.data[0].paymentMethod.isActive).toBe(true);
     expect(group.data.map((row) => row.amount)).toEqual([5.01, 5]);
     await expect(countPurchaseRows({ dataSource, userId })).resolves.toEqual({
       purchases: 1,

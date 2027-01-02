@@ -1,20 +1,15 @@
 import { ForbiddenException } from "@nestjs/common";
 import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
-import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import { FindTransactionByIdUseCase } from "@use-cases/transaction/find-by-id/find-by-id.use-case";
 import { CategoryRepositoryStub } from "@test/stubs/repositories/category.stub";
 import { OriginRepositoryStub } from "@test/stubs/repositories/origin";
-import { SubCategoryRepositoryStub } from "@test/stubs/repositories/sub-category.stub";
 import {
   TransactionWriteError,
-  InstallmentScope,
-  InstallmentUpdateOptions,
   TransactionRepository
 } from "@domain/repositories/transaction.repository";
 import { USER_1_CATEGORIES_MOCK } from "@test/mocks/category.mock";
 import { ORIGIN_MOCK } from "@test/mocks/origin.mock";
-import { USER_1_SUB_CATEGORIES_MOCK } from "@test/mocks/sub-category.mock";
 import {
   USER_1_TRANSACTIONS_MOCK,
   USER_2_TRANSACTIONS_MOCK
@@ -26,8 +21,7 @@ import { UpdateTransactionUseCase } from "./update.use-case";
 describe("Update Transaction Use Case", () => {
   const relationIds = {
     originId: ORIGIN_MOCK.id,
-    categoriesIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id),
-    subCategoriesIds: USER_1_SUB_CATEGORIES_MOCK.map(({ id }) => id)
+    categoryIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id)
   };
 
   function setupTest() {
@@ -35,7 +29,6 @@ describe("Update Transaction Use Case", () => {
       new TransactionRepositoryStub();
     const originRepository = new OriginRepositoryStub();
     const categoryRepository = new CategoryRepositoryStub();
-    const subCategoryRepository = new SubCategoryRepositoryStub();
     const findCategoryByIdUseCase = new FindCategoryByIdUseCase(
       categoryRepository
     );
@@ -43,36 +36,19 @@ describe("Update Transaction Use Case", () => {
     jest
       .spyOn(categoryRepository, "findByIds")
       .mockResolvedValue(USER_1_CATEGORIES_MOCK);
-    jest
-      .spyOn(subCategoryRepository, "findByIds")
-      .mockResolvedValue(USER_1_SUB_CATEGORIES_MOCK);
     const sut: UpdateTransactionUseCase = new UpdateTransactionUseCase(
       transactionRepository,
       new FindTransactionByIdUseCase(transactionRepository),
       new FindOriginByIdUseCase(originRepository),
-      findCategoryByIdUseCase,
-      new FindSubCategoryByIdUseCase(
-        subCategoryRepository,
-        findCategoryByIdUseCase
-      )
+      findCategoryByIdUseCase
     );
 
-    function update({
-      input = data,
-      options
-    }: {
-      input?: typeof data;
-      options?: InstallmentUpdateOptions;
-    } = {}) {
-      jest
-        .spyOn(transactionRepository, "findById")
-        .mockResolvedValue(transaction);
-      return sut.execute({
+    function update() {
+      return sut.executeInstallmentGroup({
         userId: USER_MOCK.id,
-        transactionId: transaction.id,
+        groupId: 4,
         relationIds,
-        data: input,
-        options
+        data
       });
     }
 
@@ -104,8 +80,7 @@ describe("Update Transaction Use Case", () => {
           userId: USER_MOCK.id,
           relations: {
             origin: ORIGIN_MOCK,
-            categories: USER_1_CATEGORIES_MOCK,
-            subCategories: USER_1_SUB_CATEGORIES_MOCK
+            categoryIds: USER_1_CATEGORIES_MOCK.map(({ id }) => id)
           },
           data: USER_1_TRANSACTIONS_MOCK[0]
         }
@@ -144,54 +119,41 @@ describe("Update Transaction Use Case", () => {
     expect(updateInstallments).not.toHaveBeenCalled();
   });
 
-  it("preserves unchanged values in a bulk metadata update", async () => {
-    const { transactionRepository, update } = setupTest();
-
-    const updateInstallments = jest.spyOn(
-      transactionRepository,
-      "updateInstallments"
-    );
-    const input = { ...data, amount: 0, transactionDate: new Date(NaN) };
-    const options = { scope: InstallmentScope.ALL };
-    await update({ input: input, options: options });
-    expect(updateInstallments).toHaveBeenCalledWith({
-      userId: USER_MOCK.id,
-      transaction,
-      options,
-      relations: {
-        origin: ORIGIN_MOCK,
-        categories: USER_1_CATEGORIES_MOCK,
-        subCategories: USER_1_SUB_CATEGORIES_MOCK
-      },
-      data: input
-    });
+  it("requires the group route when the transaction is an installment", async () => {
+    const { transactionRepository, sut } = setupTest();
+    jest
+      .spyOn(transactionRepository, "findById")
+      .mockResolvedValue(transaction);
+    const update = jest.spyOn(transactionRepository, "update");
+    const updateGroup = jest.spyOn(transactionRepository, "updateInstallments");
+    await expect(
+      sut.execute({
+        userId: USER_MOCK.id,
+        transactionId: transaction.id,
+        relationIds,
+        data
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(update).not.toHaveBeenCalled();
+    expect(updateGroup).not.toHaveBeenCalled();
   });
 
-  it("validates changed bulk amounts and dates", async () => {
+  it("passes the full purchase fields and category selection to the group repository", async () => {
     const { transactionRepository, update } = setupTest();
-
-    const options = {
-      scope: InstallmentScope.ALL,
-      changeAmount: true,
-      changeDate: true
-    };
-
     const updateInstallments = jest.spyOn(
       transactionRepository,
       "updateInstallments"
     );
-    await expect(
-      update({
-        input: { ...data, transactionDate: new Date(NaN) },
-        options
-      })
-    ).rejects.toMatchObject({
-      status: 400,
-      response: { message: "Valor ou data inválidos." }
+    await update();
+    expect(updateInstallments).toHaveBeenCalledWith({
+      userId: USER_MOCK.id,
+      groupId: 4,
+      relations: {
+        origin: ORIGIN_MOCK,
+        categoryIds: relationIds.categoryIds
+      },
+      data
     });
-    expect(updateInstallments).not.toHaveBeenCalled();
-    await update({ input: data, options: options });
-    expect(updateInstallments).toHaveBeenCalledTimes(1);
   });
 
   it.each([

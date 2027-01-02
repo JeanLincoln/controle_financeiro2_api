@@ -19,6 +19,7 @@ import {
   MaxLength,
   Min,
   Validate,
+  ValidateIf,
   ValidatorConstraint,
   ValidatorConstraintInterface
 } from "class-validator";
@@ -133,28 +134,19 @@ export class TransactionFieldsDto {
   @IsNotEmpty()
   originId: number;
 
-  @ApiProperty({
-    description: "The IDs of the categories associated with the transaction",
-    example: [1, 2, 3],
-    type: [Number]
-  })
-  @IsArray()
-  @IsInt({ each: true })
-  @Min(1, { each: true })
-  @Max(MAX_TRANSACTION_ID, { each: true })
-  categoriesIds: number[];
-
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      "The IDs of the sub-categories associated with the transaction",
+      "IDs de categorias selecionadas. Ao editar uma parcela, a seleção vale para a compra toda. Omita para manter ou envie [] para limpar.",
     example: [1, 2, 3],
     type: [Number]
   })
+  @Transform(({ obj }) => obj.categoryIds, { toClassOnly: true })
+  @ValidateIf((input: TransactionFieldsDto) => input.categoryIds !== undefined)
   @IsArray()
   @IsInt({ each: true })
   @Min(1, { each: true })
   @Max(MAX_TRANSACTION_ID, { each: true })
-  subCategoriesIds: number[];
+  categoryIds?: number[];
 }
 
 export class TransactionScopeQueryDto {

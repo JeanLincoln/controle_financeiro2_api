@@ -1,4 +1,8 @@
 import { RepositoryToPaginationReturn } from "@domain/entities/common/pagination.entity";
+import {
+  CategoryTreeError,
+  CategoryTreeNode
+} from "@domain/repositories/category.repository";
 import { PaymentMethod } from "@domain/entities/payment-method.entity";
 import { TransactionInstallmentGroup } from "@domain/entities/transaction-installment-group.entity";
 import {
@@ -21,7 +25,9 @@ import {
   TransactionGraphDataPoint,
   TransactionGraphFilters,
   TransactionRelations,
+  TransactionRead,
   TransactionRepository,
+  TransactionWriteTarget,
   UpdateInstallmentsParams,
   UpdateTransactionParams
 } from "@domain/repositories/transaction.repository";
@@ -39,23 +45,28 @@ import {
   FindOptionsWhere,
   ILike,
   In,
+  IsNull,
   Repository
 } from "typeorm";
 import { executeWithFinancialReceipt } from "../common/financial-command-receipt";
 import { sortQuery } from "../common/queries/sort.query";
 import { PAYMENT_METHOD_ITEM_SELECT } from "../common/selects/payment-method/payment-method.selects";
 import { USER_WITHOUT_PASSWORD_SELECT } from "../common/selects/user/user.selects";
+import { FIND_TRANSACTION_CATEGORY_PATHS } from "./transaction-category.queries";
 
 type CreationOperation = "single" | "installments";
 
 interface CreateWithReceiptParams<Result> {
   userId: number;
   paymentMethodId: number;
-  categories: TransactionRelations["categories"];
+  relations: TransactionRelations;
   operation: CreationOperation;
   request: FinancialCommandRequest;
   confirmDuplicate?: boolean;
-  create: (params: { manager: EntityManager }) => Promise<Result>;
+  create: (params: {
+    manager: EntityManager;
+    categories: CategoryReference[];
+  }) => Promise<Result>;
 }
 
 interface CheckRecentCreationParams {
@@ -71,14 +82,22 @@ interface PaymentMethodAssignment {
   paymentMethodId: number;
 }
 
+type CategoryReference = { id: number };
+
 interface CategoryAssignment {
   manager: EntityManager;
   userId: number;
-  categories: TransactionRelations["categories"];
-  transactionIds?: number[];
+  categoryIds: number[];
 }
 
-interface SelectInstallmentsForWriteParams extends InstallmentSelectionParams {
+type CategoryPathNode = CategoryTreeNode & {
+  selectedId: number;
+  hasCycle: boolean;
+};
+
+interface InstallmentGroupForWriteParams {
+  userId: number;
+  groupId: number;
   manager: EntityManager;
 }
 
@@ -100,18 +119,19 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     await this.createWithReceipt({
       userId,
       paymentMethodId,
-      categories: relations.categories,
+      relations,
       operation: "single",
       request,
       confirmDuplicate,
-      create: async ({ manager }) => {
+      create: async ({ manager, categories }) => {
         const transaction = manager.create(Transaction, {
           name: data.name,
           description: data.description ?? undefined,
           type: data.type,
           amount: data.amount,
           transactionDate: data.transactionDate,
-          ...relations,
+          origin: relations.origin,
+          categories,
           userId,
           paymentMethodId,
           createdAt: new Date(),
@@ -135,11 +155,11 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     return this.createWithReceipt({
       userId,
       paymentMethodId,
-      categories: relations.categories,
+      relations,
       operation: "installments",
       request,
       confirmDuplicate,
-      create: async ({ manager }) => {
+      create: async ({ manager, categories }) => {
         const group = await manager.save(
           manager.create(TransactionInstallmentGroup, {
             userId,
@@ -155,7 +175,8 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
             name: data.name,
             description: data.description ?? undefined,
             type: data.type,
-            ...relations,
+            origin: relations.origin,
+            categories,
             ...installment,
             userId,
             paymentMethodId,
@@ -175,7 +196,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   private createWithReceipt<Result extends InstallmentCreateResult | null>({
     userId,
     paymentMethodId,
-    categories,
+    relations,
     operation,
     request,
     confirmDuplicate,
@@ -193,58 +214,141 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           userId,
           paymentMethodId
         });
-        await this.checkCategoryAssignments({ manager, userId, categories });
+        const { directIds, archivedIds } = await this.resolveCategorySelection({
+          manager,
+          userId,
+          categoryIds: relations.categoryIds ?? []
+        });
+        this.requireAssignableCategories({ archivedIds, existingIds: [] });
         await this.checkRecentCreation({
           manager,
           userId,
           payloadHash,
           confirmDuplicate
         });
-        return create({ manager });
+        return create({ manager, categories: directIds.map((id) => ({ id })) });
       }
     });
   }
 
-  private async checkCategoryAssignments({
+  private async resolveCategorySelection({
     manager,
     userId,
-    categories,
-    transactionIds = []
-  }: CategoryAssignment): Promise<void> {
-    if (categories.length === 0) return;
+    categoryIds
+  }: CategoryAssignment): Promise<{
+    directIds: number[];
+    archivedIds: number[];
+  }> {
+    if (categoryIds.length === 0) return { directIds: [], archivedIds: [] };
 
-    const categoryIds = categories.map(({ id }) => id);
+    const requestedIds = [...new Set(categoryIds)];
     const locked = await manager.query<{ id: number; isArchived: boolean }[]>(
       `SELECT id, archived_at IS NOT NULL AS "isArchived"
        FROM categories
        WHERE user_id = $1 AND id = ANY($2::int[])
        ORDER BY id FOR KEY SHARE`,
-      [userId, categoryIds]
+      [userId, requestedIds]
     );
-    if (locked.length !== categoryIds.length) {
+    if (locked.length !== requestedIds.length) {
       throw new TransactionWriteError({
         kind: "notFound",
         message: "Uma ou mais categorias não foram encontradas."
       });
     }
 
-    const archivedIds = locked
-      .filter(({ isArchived }) => isArchived)
-      .map(({ id }) => id);
-    if (archivedIds.length === 0) return;
-    const [existing] = await manager.query<{ linked: boolean }[]>(
-      `SELECT cardinality($1::int[]) > 0
-           AND count(*) = cardinality($1::int[]) * cardinality($2::int[]) AS linked
-       FROM transactions_categories
-       WHERE transaction_id = ANY($1::int[]) AND category_id = ANY($2::int[])`,
-      [transactionIds, archivedIds]
+    const paths = await this.findCategoryPaths({
+      manager,
+      userId,
+      categoryIds: requestedIds
+    });
+    if (paths.some(({ hasCycle }) => hasCycle)) {
+      throw new TransactionWriteError({
+        kind: "badRequest",
+        message: "A hierarquia de categorias contém um ciclo."
+      });
+    }
+    const implicitIds = new Set(
+      paths
+        .filter(({ id, selectedId }) => id !== selectedId)
+        .map(({ id }) => id)
     );
-    if (existing.linked) return;
+    const directIds = requestedIds.filter((id) => !implicitIds.has(id));
+    const archivedIds = locked
+      .filter(({ id, isArchived }) => isArchived && directIds.includes(id))
+      .map(({ id }) => id);
+    return { directIds, archivedIds };
+  }
+
+  private requireAssignableCategories({
+    archivedIds,
+    existingIds
+  }: {
+    archivedIds: number[];
+    existingIds: number[];
+  }): void {
+    if (archivedIds.every((id) => existingIds.includes(id))) return;
 
     throw new TransactionWriteError({
       kind: "badRequest",
       message: "Escolha categorias ativas para novos vínculos."
     });
+  }
+
+  private findCategoryPaths({
+    manager,
+    userId,
+    categoryIds
+  }: CategoryAssignment): Promise<CategoryPathNode[]> {
+    return manager.query<CategoryPathNode[]>(FIND_TRANSACTION_CATEGORY_PATHS, [
+      userId,
+      categoryIds
+    ]);
+  }
+
+  private async resolveCategoryUpdates({
+    manager,
+    userId,
+    categoryIds,
+    transactionIds
+  }: Omit<CategoryAssignment, "categoryIds"> & {
+    categoryIds?: number[];
+    transactionIds: number[];
+  }): Promise<CategoryReference[] | undefined> {
+    if (categoryIds === undefined) return;
+
+    const requested = new Set(categoryIds);
+    const current = await manager.query<
+      { id: number; categoryIds: number[] }[]
+    >(
+      `SELECT transaction_id AS id, array_agg(category_id) AS "categoryIds"
+       FROM transactions_categories WHERE transaction_id = ANY($1::int[])
+       GROUP BY transaction_id`,
+      [transactionIds]
+    );
+    const currentById = new Map(
+      current.map(({ id, categoryIds }) => [id, categoryIds])
+    );
+    const selectionAlreadyApplied = transactionIds.every((id) => {
+      const existing = currentById.get(id) ?? [];
+      return (
+        existing.length === requested.size &&
+        existing.every((categoryId) => requested.has(categoryId))
+      );
+    });
+    if (selectionAlreadyApplied) return;
+
+    const { directIds, archivedIds } = await this.resolveCategorySelection({
+      manager,
+      userId,
+      categoryIds
+    });
+    for (const id of transactionIds) {
+      this.requireAssignableCategories({
+        archivedIds,
+        existingIds: currentById.get(id) ?? []
+      });
+    }
+    return directIds.map((id) => ({ id }));
   }
 
   private async requireActivePaymentMethod({
@@ -299,7 +403,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   }: {
     userId: number;
     queryParams: TransactionFindAllToRepositoryParams;
-  }): Promise<RepositoryToPaginationReturn<Transaction>> {
+  }): Promise<RepositoryToPaginationReturn<TransactionRead>> {
     const {
       skip,
       take,
@@ -313,8 +417,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       createdAt,
       updatedAt,
       originId,
-      categoriesIds,
-      subCategoriesIds
+      categoryIds
     } = queryParams;
 
     const formattedCreatedAt = formatStartAndEndDates(createdAt);
@@ -346,18 +449,9 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         )
       }),
       ...(originId && { origin: { id: originId } }),
-      ...(categoriesIds && {
+      ...(categoryIds && {
         categories: {
-          id: In(Array.isArray(categoriesIds) ? categoriesIds : [categoriesIds])
-        }
-      }),
-      ...(subCategoriesIds && {
-        subCategories: {
-          id: In(
-            Array.isArray(subCategoriesIds)
-              ? subCategoriesIds
-              : [subCategoriesIds]
-          )
+          id: In(Array.isArray(categoryIds) ? categoryIds : [categoryIds])
         }
       })
     };
@@ -369,10 +463,10 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           "origin",
           "paymentMethod",
           "categories",
-          "subCategories",
           "installmentGroup"
         ],
         select: { paymentMethod: PAYMENT_METHOD_ITEM_SELECT },
+        relationLoadStrategy: "query",
         skip,
         take,
         order: { ...sortQuery(sortBy, sortOrder), id: "ASC" }
@@ -380,7 +474,11 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     );
 
     return {
-      data: transactions,
+      data: await this.withCategoryAncestors({
+        manager: this.transactionRepository.manager,
+        userId,
+        transactions
+      }),
       total
     };
   }
@@ -389,15 +487,14 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     transactionId
   }: {
     transactionId: number;
-  }): Promise<Transaction | null> {
-    return this.transactionRepository.findOne({
+  }): Promise<TransactionRead | null> {
+    const transaction = await this.transactionRepository.findOne({
       where: { id: transactionId },
       relations: [
         "user",
         "origin",
         "paymentMethod",
         "categories",
-        "subCategories",
         "installmentGroup"
       ],
       select: {
@@ -405,6 +502,75 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         paymentMethod: PAYMENT_METHOD_ITEM_SELECT
       }
     });
+    if (!transaction) return null;
+    const [result] = await this.withCategoryAncestors({
+      manager: this.transactionRepository.manager,
+      userId: transaction.userId,
+      transactions: [transaction]
+    });
+    return result;
+  }
+
+  private async withCategoryAncestors({
+    manager,
+    userId,
+    transactions
+  }: {
+    manager: EntityManager;
+    userId: number;
+    transactions: Transaction[];
+  }): Promise<TransactionRead[]> {
+    const categoryIds = [
+      ...new Set(
+        transactions.flatMap(({ categories }) => categories.map(({ id }) => id))
+      )
+    ];
+    const paths =
+      categoryIds.length > 0
+        ? await this.findCategoryPaths({ manager, userId, categoryIds })
+        : [];
+    const pathsByCategory = new Map<number, CategoryTreeNode[]>();
+    const directNodes = new Map<number, CategoryTreeNode>();
+    for (const { selectedId, hasCycle, ...node } of paths) {
+      if (hasCycle) throw new CategoryTreeError("cycle");
+      if (selectedId === node.id) directNodes.set(node.id, node);
+      const ancestors = pathsByCategory.get(selectedId) ?? [];
+      ancestors.push(node);
+      pathsByCategory.set(selectedId, ancestors);
+    }
+
+    return transactions.map(
+      ({ categories, subCategories: _legacyCategories, ...transaction }) => {
+        const direct = categories
+          .flatMap((category) => {
+            const node = directNodes.get(category.id);
+            return node
+              ? [
+                  {
+                    ...category,
+                    parentId: node.parentId,
+                    isArchived: node.isArchived
+                  }
+                ]
+              : [];
+          })
+          .sort((a, b) => a.id - b.id);
+        const categoryIds = direct.map(({ id }) => id);
+        const directIds = new Set(categoryIds);
+        const ancestors = new Map(
+          categoryIds
+            .flatMap((id) => pathsByCategory.get(id)!)
+            .filter(({ id }) => !directIds.has(id))
+            .map((node) => [node.id, node])
+        );
+        return {
+          ...transaction,
+          categories: direct,
+          categoryIds,
+          categoryAncestors: [...ancestors.values()].sort((a, b) => a.id - b.id)
+        };
+      }
+    );
   }
 
   async update({
@@ -416,7 +582,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   }: UpdateTransactionParams): Promise<void> {
     await this.transactionRepository.manager.transaction(async (manager) => {
       const current = await manager.findOne(Transaction, {
-        where: { id: transaction.id, userId },
+        where: { id: transaction.id, userId, installmentGroupId: IsNull() },
         select: { id: true, paymentMethodId: true },
         lock: { mode: "pessimistic_write" }
       });
@@ -437,10 +603,10 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         });
       }
 
-      await this.checkCategoryAssignments({
+      const categories = await this.resolveCategoryUpdates({
         manager,
         userId,
-        categories: relations.categories,
+        categoryIds: relations.categoryIds,
         transactionIds: [current.id]
       });
 
@@ -451,7 +617,8 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         type: data.type,
         amount: data.amount,
         transactionDate: data.transactionDate,
-        ...relations,
+        origin: relations.origin,
+        categories,
         paymentMethodId,
         updatedAt: new Date()
       });
@@ -461,7 +628,7 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
   async delete({
     transaction: transactionToDelete
   }: {
-    transaction: Transaction;
+    transaction: TransactionWriteTarget;
   }): Promise<void> {
     await this.transactionRepository.delete(transactionToDelete.id);
   }
@@ -631,7 +798,6 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
             "origin",
             "paymentMethod",
             "categories",
-            "subCategories",
             "installmentGroup"
           ],
           select: { paymentMethod: PAYMENT_METHOD_ITEM_SELECT },
@@ -646,7 +812,11 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
         );
         return {
           group,
-          data,
+          data: await this.withCategoryAncestors({
+            manager,
+            userId,
+            transactions: data
+          }),
           total,
           remainingCount: total,
           currentTotalAmount: Number(currentTotalAmount ?? 0)
@@ -655,20 +825,11 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     );
   }
 
-  private async selectInstallmentsForWrite({
+  private async findInstallmentGroupForWrite({
     manager,
     userId,
-    transaction,
-    scope
-  }: SelectInstallmentsForWriteParams) {
-    const groupId = transaction.installmentGroupId;
-    if (groupId == null) {
-      throw new TransactionWriteError({
-        kind: "notFound",
-        message: "Parcelamento não encontrado."
-      });
-    }
-
+    groupId
+  }: InstallmentGroupForWriteParams) {
     const group = await manager.findOne(TransactionInstallmentGroup, {
       where: { id: groupId, userId },
       lock: { mode: "pessimistic_write" }
@@ -682,30 +843,28 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
       where: { userId, installmentGroupId: group.id },
       order: { installmentNumber: "ASC" }
     });
-    const current = rows.find(({ id }) => id === transaction.id);
-    if (!current)
-      throw new TransactionWriteError({
-        kind: "notFound",
-        message: "Parcela não encontrada."
-      });
-    return { group, rows: selectInstallments({ rows, current, scope }) };
+    return { group, rows };
   }
 
   async updateInstallments({
     userId,
     paymentMethodId,
-    transaction,
-    options,
+    groupId,
     relations,
     data
   }: UpdateInstallmentsParams): Promise<void> {
     await this.transactionRepository.manager.transaction(async (manager) => {
-      const { group, rows } = await this.selectInstallmentsForWrite({
+      const { group, rows } = await this.findInstallmentGroupForWrite({
         manager,
         userId,
-        transaction,
-        scope: options.scope
+        groupId
       });
+      if (rows.length === 0) {
+        throw new TransactionWriteError({
+          kind: "notFound",
+          message: "Parcelamento não encontrado."
+        });
+      }
       if (
         paymentMethodId !== undefined &&
         rows.some((row) => row.paymentMethodId !== paymentMethodId)
@@ -716,20 +875,25 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
           paymentMethodId
         });
       }
-      await this.checkCategoryAssignments({
+      const categories = await this.resolveCategoryUpdates({
         manager,
         userId,
-        categories: relations.categories,
+        categoryIds: relations.categoryIds,
         transactionIds: rows.map(({ id }) => id)
       });
       applyInstallmentUpdate({
         rows,
-        options,
-        relations,
+        relations: { origin: relations.origin },
         input: data,
         paymentMethodId
       });
-      await manager.save(Transaction, rows);
+      await manager.save(
+        Transaction,
+        rows.map((row) => ({
+          ...row,
+          categories
+        }))
+      );
       await manager.update(TransactionInstallmentGroup, group.id, {
         updatedAt: new Date()
       });
@@ -741,16 +905,30 @@ export class TypeOrmTransactionRepository implements TransactionRepository {
     transaction,
     scope
   }: InstallmentSelectionParams): Promise<void> {
+    const groupId = transaction.installmentGroupId;
+    if (groupId == null) {
+      throw new TransactionWriteError({
+        kind: "notFound",
+        message: "Parcelamento não encontrado."
+      });
+    }
     await this.transactionRepository.manager.transaction(async (manager) => {
-      const { group, rows } = await this.selectInstallmentsForWrite({
+      const { group, rows } = await this.findInstallmentGroupForWrite({
         manager,
         userId,
-        transaction,
-        scope
+        groupId
       });
+      const current = rows.find(({ id }) => id === transaction.id);
+      if (!current) {
+        throw new TransactionWriteError({
+          kind: "notFound",
+          message: "Parcela não encontrada."
+        });
+      }
+      const selected = selectInstallments({ rows, current, scope });
       await manager.delete(Transaction, {
         userId,
-        id: In(rows.map(({ id }) => id))
+        id: In(selected.map(({ id }) => id))
       });
       if (
         (await manager.countBy(Transaction, {

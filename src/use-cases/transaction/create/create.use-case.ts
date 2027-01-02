@@ -1,7 +1,6 @@
-import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindPaymentMethodByIdUseCase } from "@use-cases/payment-method/find-by-id/find-by-id.use-case";
+import { FindCategoryByIdUseCase } from "@use-cases/category/find-by-id/find-by-id.use-case";
 import { FindOriginByIdUseCase } from "@use-cases/origin/find-by-id/find-by-id.use-case";
-import { FindSubCategoryByIdUseCase } from "@use-cases/sub-category/find-by-id/find-by-id.use-case";
 import {
   FinancialCommandConflictError,
   FinancialCommandRequest
@@ -56,7 +55,6 @@ export class CreateTransactionUseCase {
     private readonly transactionRepository: TransactionRepository,
     private readonly findOriginByIdUseCase: FindOriginByIdUseCase,
     private readonly findCategoryByIdUseCase: FindCategoryByIdUseCase,
-    private readonly findSubCategoryByIdUseCase: FindSubCategoryByIdUseCase,
     private readonly findPaymentMethodByIdUseCase: FindPaymentMethodByIdUseCase
   ) {}
 
@@ -65,28 +63,22 @@ export class CreateTransactionUseCase {
     relationIds,
     input
   }: CreateTransactionInput): Promise<InstallmentCreateResult | void> {
-    const { originId, paymentMethodId, categoriesIds, subCategoriesIds } =
-      relationIds;
+    const { originId, paymentMethodId, categoryIds = [] } = relationIds;
     const origin = await this.findOriginByIdUseCase.execute({
       userId,
       originId
     });
-
-    const categories = await this.findCategoryByIdUseCase.findAll({
+    const requestedIds = [...new Set(categoryIds)].sort((a, b) => a - b);
+    await this.findCategoryByIdUseCase.findAll({
       userId,
-      categoriesIds
-    });
-
-    const subCategories = await this.findSubCategoryByIdUseCase.findAll({
-      userId,
-      subCategoriesIds
+      categoriesIds: requestedIds
     });
 
     await this.findPaymentMethodByIdUseCase.execute({
       userId,
       paymentMethodId
     });
-    const relations = { origin, categories, subCategories };
+    const relations = { origin, categoryIds: requestedIds };
     const { idempotencyKey, installments, confirmDuplicate, ...data } = input;
 
     try {
@@ -174,7 +166,7 @@ export class CreateTransactionUseCase {
     key,
     count
   }: BuildCreationRequestParams): FinancialCommandRequest {
-    const { origin, categories, subCategories } = relations;
+    const { origin, categoryIds } = relations;
     const payload = {
       name: data.name,
       description: data.description ?? null,
@@ -184,8 +176,7 @@ export class CreateTransactionUseCase {
       installmentsCount: count ?? null,
       originId: origin.id,
       paymentMethodId,
-      categoriesIds: categories.map(({ id }) => id).sort((a, b) => a - b),
-      subCategoriesIds: subCategories.map(({ id }) => id).sort((a, b) => a - b)
+      categoryIds
     };
     return { key, normalizedPayload: JSON.stringify(payload) };
   }
